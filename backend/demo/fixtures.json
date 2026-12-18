@@ -1,0 +1,34 @@
+{
+  "travelMinutesPerGridUnit": 2,
+  "hubs": [
+    {"hubId": "hub-a", "location": {"x": 2, "y": 2}, "available": 12},
+    {"hubId": "hub-b", "location": {"x": 6, "y": 3}, "available": 24},
+    {"hubId": "hub-c", "location": {"x": 3, "y": 8}, "available": 30},
+    {"hubId": "hub-d", "location": {"x": 9, "y": 4}, "available": 45},
+    {"hubId": "hub-e", "location": {"x": 4, "y": 11}, "available": 50},
+    {"hubId": "hub-f", "location": {"x": 10, "y": 8}, "available": 60},
+    {"hubId": "hub-g", "location": {"x": 12, "y": 11}, "available": 32}
+  ],
+  "shelters": [
+    {"shelterId": "shelter-a", "location": {"x": 3, "y": 2}, "opensAt": "16:00", "closesAt": "18:00"},
+    {"shelterId": "shelter-b", "location": {"x": 5, "y": 2}, "opensAt": "16:30", "closesAt": "19:00"},
+    {"shelterId": "shelter-c", "location": {"x": 3, "y": 6}, "opensAt": "15:00", "closesAt": "18:00"},
+    {"shelterId": "shelter-d", "location": {"x": 6, "y": 7}, "opensAt": "16:00", "closesAt": "20:00"},
+    {"shelterId": "shelter-e", "location": {"x": 7, "y": 4}, "opensAt": "17:00", "closesAt": "20:00"},
+    {"shelterId": "shelter-f", "location": {"x": 9, "y": 2}, "opensAt": "15:30", "closesAt": "18:30"},
+    {"shelterId": "shelter-g", "location": {"x": 8, "y": 7}, "opensAt": "16:00", "closesAt": "19:30"},
+    {"shelterId": "shelter-h", "location": {"x": 4, "y": 9}, "opensAt": "14:30", "closesAt": "18:00"},
+    {"shelterId": "shelter-i", "location": {"x": 7, "y": 10}, "opensAt": "16:30", "closesAt": "20:00"},
+    {"shelterId": "shelter-j", "location": {"x": 10, "y": 10}, "opensAt": "15:00", "closesAt": "19:00"},
+    {"shelterId": "shelter-k", "location": {"x": 12, "y": 7}, "opensAt": "17:00", "closesAt": "20:30"},
+    {"shelterId": "shelter-l", "location": {"x": 13, "y": 10}, "opensAt": "16:00", "closesAt": "19:00"}
+  ],
+  "volunteers": [
+    {"volunteerId": "volunteer-a", "location": {"x": 5, "y": 3}, "capacity": 30, "availability": "available"},
+    {"volunteerId": "volunteer-b", "location": {"x": 6, "y": 4}, "capacity": 25, "availability": "available"},
+    {"volunteerId": "volunteer-c", "location": {"x": 4, "y": 7}, "capacity": 18, "availability": "available"},
+    {"volunteerId": "volunteer-d", "location": {"x": 8, "y": 6}, "capacity": 40, "availability": "unavailable"},
+    {"volunteerId": "volunteer-e", "location": {"x": 4, "y": 10}, "capacity": 50, "availability": "available"},
+    {"volunteerId": "volunteer-f", "location": {"x": 11, "y": 8}, "capacity": 25, "availability": "available"}
+  ]
+}
