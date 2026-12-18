@@ -70,6 +70,32 @@ def transaction(table, writes):
         raise TripConflict("Stock, volunteer eligibility, or trip state changed. Refresh before retrying.") from error
 
 
+def cancel_reservation(table, trip):
+    """Prepare all writes that release a trip before any pickup."""
+    if trip["status"] != "reserved":
+        raise TripConflict("Only a reserved trip can release its original reservation")
+    stock = {"Update": {
+        "TableName": table.name,
+        "Key": hub_key(trip["hubId"]),
+        "UpdateExpression": "SET #available = #available + :reserved, #reserved = #reserved - :reserved",
+        "ConditionExpression": "attribute_exists(#available) AND #reserved >= :reserved",
+        "ExpressionAttributeNames": {"#available": "available", "#reserved": "reserved"},
+        "ExpressionAttributeValues": {":reserved": trip["reservedQuantity"]},
+    }}
+    release = {"Update": {
+        "TableName": table.name,
+        "Key": volunteer_key(trip["volunteerId"]),
+        "UpdateExpression": "SET #availability = :available REMOVE activeTripId",
+        "ConditionExpression": "activeTripId = :trip AND #availability = :busy",
+        "ExpressionAttributeNames": {"#availability": "availability"},
+        "ExpressionAttributeValues": {":trip": trip["tripId"], ":available": "available", ":busy": "busy"},
+    }}
+    return [
+        versioned_update(table, trip_key(trip["tripId"]), "trip", trip, {"status": "cancelled"}),
+        stock, release,
+    ]
+
+
 def pickup(table, trip, request, quantity):
     reserved = trip["reservedQuantity"]
     planned = min(reserved, request["shortage"])
@@ -189,9 +215,15 @@ def check_in(table, trip, request, quantity):
         "ExpressionAttributeNames": {"#available": "available"},
         "ExpressionAttributeValues": {":returned": quantity},
     }}
+    if request["blanketsNeeded"] == 0 or request["status"] == "cancelled":
+        status = "cancelled"
+    elif request["shortage"]:
+        status = "delivery_incomplete"
+    else:
+        status = "delivered" if request.get("blanketsDelivered", 0) else "no_shortage"
     return (
         {"returnedQuantity": quantity, "onBoardQuantity": 0, "status": "completed"},
-        {"status": "delivery_incomplete" if request["shortage"] else "delivered"},
+        {"status": status},
         [release, stock],
     )
 

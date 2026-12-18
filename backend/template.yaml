@@ -2,6 +2,16 @@ AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: Blanket Run backend
 
+Parameters:
+  HostedFrontendOrigin:
+    Type: String
+    Default: ''
+    AllowedPattern: '^(|https://[A-Za-z0-9.-]+(:[0-9]+)?)$'
+    Description: Optional HTTPS origin for the hosted frontend, with no path or trailing slash
+
+Conditions:
+  HasHostedFrontendOrigin: !Not [!Equals [!Ref HostedFrontendOrigin, '']]
+
 Resources:
   BlanketRunTable:
     Type: AWS::DynamoDB::Table
@@ -24,8 +34,49 @@ Resources:
       StageName: '$default'
       FailOnWarnings: true
       Auth:
-        EnableIamAuthorizer: true
-        DefaultAuthorizer: AWS_IAM
+        DefaultAuthorizer: DemoAuthorizer
+        Authorizers:
+          DemoAuthorizer:
+            FunctionArn: !GetAtt DemoAuthorizerFunction.Arn
+            AuthorizerPayloadFormatVersion: '2.0'
+            EnableSimpleResponses: true
+            EnableFunctionDefaultPermissions: true
+            Identity:
+              Headers:
+                - Authorization
+              ReauthorizeEvery: 0
+      CorsConfiguration:
+        AllowOrigins:
+          - http://localhost:5173
+          - !If [HasHostedFrontendOrigin, !Ref HostedFrontendOrigin, !Ref 'AWS::NoValue']
+        AllowHeaders:
+          - authorization
+          - content-type
+        AllowMethods:
+          - GET
+          - POST
+          - PATCH
+          - OPTIONS
+
+  DemoAuthorizerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: browser_auth.handler
+      Runtime: python3.13
+      Timeout: 10
+      Environment:
+        Variables:
+          BLANKET_RUN_TABLE: !Ref BlanketRunTable
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !GetAtt BlanketRunTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys:
+                    - LOGIN#*
 
   RequestsFunction:
     Type: AWS::Serverless::Function
@@ -45,6 +96,7 @@ Resources:
                 - dynamodb:PutItem
                 - dynamodb:UpdateItem
                 - dynamodb:ConditionCheckItem
+                - dynamodb:Scan
               Resource: !GetAtt BlanketRunTable.Arn
             - Effect: Allow
               Action:
@@ -55,7 +107,20 @@ Resources:
                 ForAllValues:StringEquals:
                   dynamodb:LeadingKeys:
                     - DETOUR_EXPIRY
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !GetAtt BlanketRunTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys:
+                    - TRIP#*
       Events:
+        GetBoard:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: GET
+            Path: /board
         CreateRequest:
           Type: HttpApi
           Properties:

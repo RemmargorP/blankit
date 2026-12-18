@@ -1,13 +1,34 @@
 # Blanket Run backend
 
-API Gateway receives actions from the shelter, volunteer, and hub views. Lambda calculates shortages, handles manual volunteer assignments, and applies delivery and detour rules. DynamoDB stores requests, trips, and stock.
+API Gateway receives actions from the shelter, volunteer, and hub views. Lambda calculates shortages, handles manual assignments, and applies delivery and detour rules. DynamoDB stores requests, trips, and stock.
 
 ## 1. Connect API Gateway, Lambda, and DynamoDB
 
-The SAM template defines an HTTP API, a Python 3.13 Lambda function, and an on-demand DynamoDB table. The request routes require AWS IAM authorization for development.
+The SAM template defines an HTTP API, a Python 3.13 request Lambda, a Lambda authorizer and an on-demand DynamoDB table.
+
+### Browser login and dashboard
+
+Use the development API base URL from the stack's `ApiUrl` output. Send the person's private demo code as `Authorization: Bearer <code>`, and `Content-Type: application/json` for JSON bodies. The authorizer looks up a hashed code and the backend derives the role and entity ID from that identity. Missing or invalid authorization is rejected.
+
+The frontend can validate a typed login code by calling `GET /board`. The response includes `actor.role`, `actor.entityId`, `serverTime` (Unix milliseconds), and the `hubs`, `shelters`, `volunteers`, `requests`, `trips`, and `offers` arrays. See [an example board](demo/board.example.json). The catalogs include all 25 demo locations, and request, trip and offer details are scoped to the calling actor. IDs use the existing backend field names. Request dates use ISO 8601, and offer `expiresAt` uses Unix seconds (multiply by 1000 for a JavaScript countdown).
+
+Use runtime login input. Keep demo codes out of the repository, frontend build variables and shared screenshots.
+
+| Action | Authorized actor |
+| --- | --- |
+| Create or revise a request | That shelter |
+| Manually dispatch a request | Request's shelter, selected hub or selected volunteer |
+| Pickup | Assigned hub or volunteer |
+| Drop-off | Assigned volunteer |
+| Check in stock | Original hub |
+| Create a detour offer | Target shelter |
+| Accept or decline an offer | Assigned volunteer |
+
+CORS permits the development UI at `http://localhost:5173`. Set the stack parameter `HostedFrontendOrigin` to the actual HTTPS frontend origin when available. Browser requests use only the `authorization` and `content-type` headers; include the UUID in the request body. Unrelated or unknown records return `404` on reads. Unauthorized mutations return `403`.
 
 | Route | Behavior |
 | --- | --- |
+| `GET /board` | Read the role-scoped dashboard and authenticated actor. |
 | `POST /requests` | Create a shelter request and calculate its current shortage. Returns `201` for creation, `200` for a retry of the original submission, and `409` if that UUID is reused with different data. |
 | `GET /requests/{requestId}` | Read the stored request, shortage, status, and version. Returns `404` if the UUID is unknown. |
 | `POST /requests/{requestId}/dispatch` | Reserve the full shortage using a hub and volunteer selected by the caller. See [Step 4](#step-4-demo-data-and-manual-reservation). |
@@ -15,7 +36,7 @@ The SAM template defines an HTTP API, a Python 3.13 Lambda function, and an on-d
 | `POST /trips/{tripId}/pickup` | Record the actual pickup count and release the hub reservation. |
 | `POST /trips/{tripId}/dropoffs` | Record a delivery to the assigned shelter. |
 | `POST /trips/{tripId}/hub-check-in` | Return remaining stock to the original hub and release the volunteer. |
-| `PATCH /requests/{requestId}` | Revise the shelter's total need and recalculate the shortage. |
+| `PATCH /requests/{requestId}` | Revise need, stock, incoming deliveries or receiving dates, and recalculate the shortage. |
 | `POST /trips/{tripId}/offers` | Request a detour using surplus from a trip already on the road. |
 | `GET /trips/{tripId}/offers/{offerId}` | Read the offer and its expiry. |
 | `POST /trips/{tripId}/offers/{offerId}/accept` | Accept the detour and reserve the offered stock on board. |
@@ -71,7 +92,7 @@ For the 20-blanket example, this creates a trip for 20 blankets, moves `hub-b` f
 - `409` indicates an existing different assignment, a request with no shortage, or a selection that cannot be reserved. For example, `hub-a` has 12 blankets, so it cannot cover the 20-blanket request.
 - `400` indicates invalid input. `404` indicates an unknown request.
 
-The request lookup includes the assigned IDs and updated version after reservation. Hub and volunteer selection is manual during this phase.
+The request lookup includes the assigned IDs and updated version after reservation. Hub and volunteer selection is manual during this phase. Dispatch checks travel from volunteer to hub to shelter against the receiving window and deadline, and returns `409` if arrival is too late.
 
 ## Step 5. Complete the normal trip
 
@@ -98,6 +119,8 @@ The normal trip uses manual assignment. The dispatch algorithm can later use the
 
 An offer permits one extra shelter at a time. The travel comparison uses simulated locations and the hub remains the final stop for check-in. Driver-to-driver handoffs are a stretch goal.
 
+PATCH accepts any subset of `blanketsNeeded`, `blanketsOnHand`, `incomingDeliveries`, `neededBy`, `receivingStartsAt` and `receivingEndsAt`, with `expectedVersion`. Unsupported fields return `400`. A request reduced to zero becomes `cancelled`. Before pickup, the reservation and volunteer are released atomically. On the road, the trip can return its stock to the hub and the request remains cancelled at check-in.
+
 ## Connect the views and verify the demo
 
 - **Shelter view** uses request intake, change request, detour popup, and delivery status.
@@ -115,13 +138,13 @@ python -m pip install "moto[dynamodb]>=5,<6"
 python -m unittest discover -s tests -v
 ```
 
-These tests use Moto to emulate DynamoDB. They cover intake, demo data, reservation, the normal trip, shelter revisions, detour decisions, and the accept-versus-expiry race.
+These tests use Moto to emulate DynamoDB. They cover intake, demo data, reservation, the normal trip, shelter revisions and cancellations, travel deadlines, detour decisions, authorization, and the role-scoped board.
 
 ## Deploy the backend to the Sydney dev stack
 
 1. Sign in to the team's development AWS account and open **CloudShell** in Sydney (`ap-southeast-2`). It comes with the AWS CLI, SAM CLI, and Boto3. [CloudShell tools and credentials](https://docs.aws.amazon.com/cloudshell/latest/userguide/working-with-aws-cli.html)
 2. Run `aws sts get-caller-identity` and check that it reports the intended account and identity. The deployer needs permission to run CloudFormation, upload the Lambda package to S3, and create the API Gateway, Lambda, DynamoDB, and Lambda IAM resources in the template.
-3. Check out the backend update branch in CloudShell and run the following commands from its `backend/` directory.
+3. Check out the backend update branch in CloudShell and run the SAM commands from its `backend/` directory.
 
 ```bash
 export AWS_REGION=ap-southeast-2
@@ -132,12 +155,10 @@ sam deploy --template-file template.yaml --stack-name blanket-run-dev \
 
 Review the CloudFormation change set before confirming. For the existing development stack, only apply an in-place update that preserves the API, stage, table, and their outputs. The Lambda uses the SDK included in its Python runtime. [SAM deploy options](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/sam-cli-command-reference-sam-deploy.html) · [Lambda Python runtime dependencies](https://docs.aws.amazon.com/lambda/latest/dg/python-package.html)
 
-4. After deployment, run the signed smoke check. The active identity needs `execute-api:Invoke` on the two development routes. The check creates one synthetic shelter request and verifies that retry and lookup return the same 20-blanket shortage. [HTTP API IAM authorization](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-access-control-iam.html)
+4. After deployment, create or reuse a private codes file outside the repository and verify the seeded demo and live routes. Replace `YOUR_DEV_ACCOUNT_ID` with the intended account ID:
 
 ```bash
-api_url=$(aws cloudformation describe-stacks --stack-name blanket-run-dev \
-  --region "$AWS_REGION" --query 'Stacks[0].Outputs[?OutputKey==`ApiUrl`].OutputValue | [0]' --output text)
-python3 scripts/smoke_api.py "$api_url"
+python3 -m scripts.verify_release --account YOUR_DEV_ACCOUNT_ID --codes-file "$HOME/blankit-demo-codes.json"
 ```
 
-After the update, run `python3 -m scripts.verify_release --account YOUR_DEV_ACCOUNT_ID` from `backend/`. This inserts missing demo records, creates isolated test stock and trips, and verifies acceptance and scheduled expiry on the live backend. It takes several minutes and leaves the synthetic test records in the development table.
+The release check seeds the 25 demo records, provisions hashed login records, creates isolated synthetic test data and verifies browser authorization, the board, CORS, the normal trip, detour acceptance and scheduled expiry. It takes several minutes. Share the API base URL and relevant demo login codes privately with the frontend developer.

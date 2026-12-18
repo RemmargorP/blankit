@@ -1,0 +1,332 @@
+{
+  "serverTime": 1797635408252,
+  "actor": {
+    "role": "volunteer",
+    "entityId": "volunteer-a"
+  },
+  "hubs": [
+    {
+      "hubId": "hub-a",
+      "location": {
+        "x": 2,
+        "y": 2
+      },
+      "available": 12,
+      "reserved": 0,
+      "travelMinutesPerGridUnit": 2
+    },
+    {
+      "hubId": "hub-b",
+      "location": {
+        "x": 6,
+        "y": 3
+      },
+      "available": 24,
+      "reserved": 0,
+      "travelMinutesPerGridUnit": 2
+    },
+    {
+      "hubId": "hub-c",
+      "location": {
+        "x": 3,
+        "y": 8
+      },
+      "available": 30,
+      "reserved": 0,
+      "travelMinutesPerGridUnit": 2
+    },
+    {
+      "hubId": "hub-d",
+      "location": {
+        "x": 9,
+        "y": 4
+      },
+      "available": 15,
+      "reserved": 0,
+      "travelMinutesPerGridUnit": 2
+    },
+    {
+      "hubId": "hub-e",
+      "location": {
+        "x": 4,
+        "y": 11
+      },
+      "available": 50,
+      "reserved": 0,
+      "travelMinutesPerGridUnit": 2
+    },
+    {
+      "hubId": "hub-f",
+      "location": {
+        "x": 10,
+        "y": 8
+      },
+      "available": 60,
+      "reserved": 0,
+      "travelMinutesPerGridUnit": 2
+    },
+    {
+      "hubId": "hub-g",
+      "location": {
+        "x": 12,
+        "y": 11
+      },
+      "available": 32,
+      "reserved": 0,
+      "travelMinutesPerGridUnit": 2
+    }
+  ],
+  "shelters": [
+    {
+      "shelterId": "shelter-a",
+      "location": {
+        "x": 3,
+        "y": 2
+      },
+      "opensAt": "16:00",
+      "closesAt": "18:00",
+      "timeZone": "Asia/Kolkata"
+    },
+    {
+      "shelterId": "shelter-b",
+      "location": {
+        "x": 5,
+        "y": 2
+      },
+      "opensAt": "16:30",
+      "closesAt": "19:00",
+      "timeZone": "Asia/Kolkata"
+    },
+    {
+      "shelterId": "shelter-c",
+      "location": {
+        "x": 3,
+        "y": 6
+      },
+      "opensAt": "15:00",
+      "closesAt": "18:00",
+      "timeZone": "Asia/Kolkata"
+    },
+    {
+      "shelterId": "shelter-d",
+      "location": {
+        "x": 6,
+        "y": 7
+      },
+      "opensAt": "16:00",
+      "closesAt": "20:00",
+      "timeZone": "Asia/Kolkata"
+    },
+    {
+      "shelterId": "shelter-e",
+      "location": {
+        "x": 7,
+        "y": 4
+      },
+      "opensAt": "17:00",
+      "closesAt": "20:00",
+      "timeZone": "Asia/Kolkata"
+    },
+    {
+      "shelterId": "shelter-f",
+      "location": {
+        "x": 9,
+        "y": 2
+      },
+      "opensAt": "15:30",
+      "closesAt": "18:30",
+      "timeZone": "Asia/Kolkata"
+    },
+    {
+      "shelterId": "shelter-g",
+      "location": {
+        "x": 8,
+        "y": 7
+      },
+      "opensAt": "16:00",
+      "closesAt": "19:30",
+      "timeZone": "Asia/Kolkata"
+    },
+    {
+      "shelterId": "shelter-h",
+      "location": {
+        "x": 4,
+        "y": 9
+      },
+      "opensAt": "14:30",
+      "closesAt": "18:00",
+      "timeZone": "Asia/Kolkata"
+    },
+    {
+      "shelterId": "shelter-i",
+      "location": {
+        "x": 7,
+        "y": 10
+      },
+      "opensAt": "16:30",
+      "closesAt": "20:00",
+      "timeZone": "Asia/Kolkata"
+    },
+    {
+      "shelterId": "shelter-j",
+      "location": {
+        "x": 10,
+        "y": 10
+      },
+      "opensAt": "15:00",
+      "closesAt": "19:00",
+      "timeZone": "Asia/Kolkata"
+    },
+    {
+      "shelterId": "shelter-k",
+      "location": {
+        "x": 12,
+        "y": 7
+      },
+      "opensAt": "17:00",
+      "closesAt": "20:30",
+      "timeZone": "Asia/Kolkata"
+    },
+    {
+      "shelterId": "shelter-l",
+      "location": {
+        "x": 13,
+        "y": 10
+      },
+      "opensAt": "16:00",
+      "closesAt": "19:00",
+      "timeZone": "Asia/Kolkata"
+    }
+  ],
+  "volunteers": [
+    {
+      "volunteerId": "volunteer-a",
+      "location": {
+        "x": 5,
+        "y": 3
+      },
+      "capacity": 30,
+      "availability": "busy",
+      "consecutiveTrips": 0,
+      "activeTripId": "aeb04548-65d5-46e3-b6cd-0cb28f0001e5"
+    },
+    {
+      "volunteerId": "volunteer-b",
+      "location": {
+        "x": 6,
+        "y": 4
+      },
+      "capacity": 25,
+      "availability": "available",
+      "consecutiveTrips": 0
+    },
+    {
+      "volunteerId": "volunteer-c",
+      "location": {
+        "x": 4,
+        "y": 7
+      },
+      "capacity": 18,
+      "availability": "available",
+      "consecutiveTrips": 0
+    },
+    {
+      "volunteerId": "volunteer-d",
+      "location": {
+        "x": 8,
+        "y": 6
+      },
+      "capacity": 40,
+      "availability": "unavailable",
+      "consecutiveTrips": 0
+    },
+    {
+      "volunteerId": "volunteer-e",
+      "location": {
+        "x": 4,
+        "y": 10
+      },
+      "capacity": 50,
+      "availability": "available",
+      "consecutiveTrips": 0
+    },
+    {
+      "volunteerId": "volunteer-f",
+      "location": {
+        "x": 11,
+        "y": 8
+      },
+      "capacity": 25,
+      "availability": "available",
+      "consecutiveTrips": 0
+    }
+  ],
+  "requests": [
+    {
+      "requestId": "63cdb2d6-e506-4cca-aa92-e64926f04407",
+      "shelterId": "shelter-a",
+      "blanketsNeeded": 5,
+      "blanketsOnHand": 0,
+      "neededBy": "2026-12-19T03:10:08+00:00",
+      "receivingStartsAt": "2026-12-18T23:05:08+00:00",
+      "receivingEndsAt": "2026-12-19T03:10:08+00:00",
+      "incomingDeliveries": [],
+      "shortage": 5,
+      "status": "out_for_delivery",
+      "version": 4,
+      "tripId": "aeb04548-65d5-46e3-b6cd-0cb28f0001e5",
+      "hubId": "hub-d",
+      "volunteerId": "volunteer-a"
+    },
+    {
+      "requestId": "a70a04fb-d1d9-4169-ad38-6d053d02a48a",
+      "shelterId": "shelter-b",
+      "blanketsNeeded": 15,
+      "blanketsOnHand": 0,
+      "neededBy": "2026-12-19T03:10:08+00:00",
+      "receivingStartsAt": "2026-12-18T23:05:08+00:00",
+      "receivingEndsAt": "2026-12-19T03:10:08+00:00",
+      "incomingDeliveries": [],
+      "shortage": 15,
+      "status": "awaiting_volunteer",
+      "version": 2,
+      "activeOfferId": "84d2074d-14e9-426d-9346-576a72a88e6a",
+      "detourTripId": "aeb04548-65d5-46e3-b6cd-0cb28f0001e5"
+    }
+  ],
+  "trips": [
+    {
+      "tripId": "aeb04548-65d5-46e3-b6cd-0cb28f0001e5",
+      "requestId": "63cdb2d6-e506-4cca-aa92-e64926f04407",
+      "shelterId": "shelter-a",
+      "hubId": "hub-d",
+      "volunteerId": "volunteer-a",
+      "reservedQuantity": 30,
+      "status": "out_for_delivery",
+      "pickedUpQuantity": 30,
+      "onBoardQuantity": 30,
+      "deliveredQuantity": 0,
+      "version": 2,
+      "activeOfferId": "84d2074d-14e9-426d-9346-576a72a88e6a"
+    }
+  ],
+  "offers": [
+    {
+      "targetRequestId": "a70a04fb-d1d9-4169-ad38-6d053d02a48a",
+      "quantity": 15,
+      "position": {
+        "x": 3,
+        "y": 2
+      },
+      "requeueOnFailure": true,
+      "offerId": "84d2074d-14e9-426d-9346-576a72a88e6a",
+      "tripId": "aeb04548-65d5-46e3-b6cd-0cb28f0001e5",
+      "shelterId": "shelter-b",
+      "status": "pending",
+      "addedMinutes": 0,
+      "expiresAt": 1797635588,
+      "remainingQuantity": 15,
+      "version": 1
+    }
+  ]
+}

@@ -5,14 +5,16 @@ import binascii
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from functools import lru_cache
 from uuid import UUID, uuid4
 
 if __package__:
-    from . import detours, trips
+    from . import board, browser_auth, detours, trips
 else:
+    import board
+    import browser_auth
     import detours
     import trips
 
@@ -89,10 +91,10 @@ def entity_id(value, label):
     return value
 
 
-def validate_submission(payload):
+def validate_submission(payload, *, minimum_needed=1):
     shelter_id = entity_id(payload.get("shelterId"), "shelterId")
 
-    needed = quantity(payload.get("blanketsNeeded"), "blanketsNeeded", minimum=1)
+    needed = quantity(payload.get("blanketsNeeded"), "blanketsNeeded", minimum=minimum_needed)
     on_hand = quantity(payload.get("blanketsOnHand"), "blanketsOnHand")
     deadline = timestamp(payload.get("neededBy"), "neededBy")
     start = timestamp(payload.get("receivingStartsAt"), "receivingStartsAt")
@@ -164,10 +166,39 @@ def get_request(event):
     return response(200, result["Item"]["request"])
 
 
+EDITABLE_REQUEST_FIELDS = {
+    "blanketsNeeded", "blanketsOnHand", "incomingDeliveries",
+    "neededBy", "receivingStartsAt", "receivingEndsAt",
+}
+
+
+def revision_submission(current, payload):
+    # DynamoDB represents stored numeric quantities as Decimal. Convert those
+    # values back to integers before validating them with the new JSON fields.
+    merged = {
+        "shelterId": current["shelterId"],
+        "blanketsNeeded": int(current["blanketsNeeded"]),
+        "blanketsOnHand": int(current["blanketsOnHand"]),
+        "incomingDeliveries": [
+            {"quantity": int(delivery["quantity"]), "expectedAt": delivery["expectedAt"]}
+            for delivery in current["incomingDeliveries"]
+        ],
+        "neededBy": current["neededBy"],
+        "receivingStartsAt": current["receivingStartsAt"],
+        "receivingEndsAt": current["receivingEndsAt"],
+    }
+    merged.update({key: payload[key] for key in EDITABLE_REQUEST_FIELDS if key in payload})
+    return validate_submission(merged, minimum_needed=0)
+
+
 def revise_request(event):
     identifier = request_id((event.get("pathParameters") or {}).get("requestId"))
     payload = read_body(event)
-    needed = quantity(payload.get("blanketsNeeded"), "blanketsNeeded")
+    unknown_fields = payload.keys() - EDITABLE_REQUEST_FIELDS - {"expectedVersion", "confirmBulkReduction"}
+    if unknown_fields:
+        raise ValueError("Unsupported request edit fields: " + ", ".join(sorted(unknown_fields)))
+    if not payload.keys() & EDITABLE_REQUEST_FIELDS:
+        raise ValueError("Provide at least one editable request field")
     expected_version = quantity(payload.get("expectedVersion"), "expectedVersion", minimum=1)
     confirmed = payload.get("confirmBulkReduction", False)
     if type(confirmed) is not bool:
@@ -178,8 +209,17 @@ def revise_request(event):
     if not item:
         return response(404, {"message": "Shelter request not found"})
     current = item["request"]
+    submission, shortage = revision_submission(current, payload)
+    delivered = current.get("blanketsDelivered", 0)
+    shortage = max(0, shortage - delivered)
+    needed = submission["blanketsNeeded"]
     original_need = current["blanketsNeeded"]
-    if needed == original_need and current["status"] != "detour_unassigned":
+    unchanged = all(current.get(key) == value for key, value in submission.items())
+    needs_repair = (
+        (needed == 0 and current["status"] != "cancelled")
+        or (shortage == 0 and current["status"] == "assigned")
+    )
+    if unchanged and current["status"] != "detour_unassigned" and not needs_repair:
         return response(200, current)
     if expected_version != current["version"]:
         raise trips.TripConflict("The request version changed. Refresh the request before revising it.")
@@ -188,25 +228,25 @@ def revise_request(event):
     if not confirmed and original_need - needed >= 100 and needed * 2 <= original_need:
         return response(409, {"message": "Confirm the bulk reduction", "manualReviewRequired": True})
 
-    deadline = timestamp(current["neededBy"], "neededBy")
-    incoming = sum(
-        delivery["quantity"] for delivery in current["incomingDeliveries"]
-        if timestamp(delivery["expectedAt"], "expectedAt") <= deadline
-    )
-    shortage = max(0, needed - current["blanketsOnHand"] - incoming - current.get("blanketsDelivered", 0))
-    status = "pending_dispatch" if shortage else "no_shortage"
+    status = "cancelled" if needed == 0 else ("pending_dispatch" if shortage else "no_shortage")
+    other_writes = []
     if current.get("tripId"):
         trip = trips.get_item(table, trips.trip_key(current["tripId"]))["trip"]
         if trip["status"] == "completed":
-            raise trips.TripConflict("Create a new request to change demand after the trip is complete")
+            # Repair older cancelled requests incorrectly marked delivered at check-in.
+            if not (unchanged and needed == 0):
+                raise trips.TripConflict("Create a new request to change demand after the trip is complete")
         if trip["status"] == "reserved":
-            status = "assigned"
-        else:
-            status = "out_for_delivery" if shortage else "delivered"
-    update = trips.versioned_update(table, key, "request", current, {
-        "blanketsNeeded": needed, "shortage": shortage, "status": status,
-    })
-    trips.transaction(table, [update])
+            if shortage:
+                status = "assigned"
+            else:
+                other_writes = trips.cancel_reservation(table, trip)
+        elif trip["status"] == "out_for_delivery" and needed:
+            status = "out_for_delivery" if shortage else ("delivered" if delivered else "no_shortage")
+    update = trips.versioned_update(
+        table, key, "request", current, dict(submission, shortage=shortage, status=status)
+    )
+    trips.transaction(table, [update, *other_writes])
     return response(200, update["Update"]["ExpressionAttributeValues"][":updated"])
 
 
@@ -217,6 +257,37 @@ def reservation_retry(table, request, hub_id, volunteer_id):
         Key={"pk": f"TRIP#{request['tripId']}", "sk": "METADATA"}, ConsistentRead=True
     )
     return response(200, result["Item"]["trip"])
+
+
+def check_dispatch_time(table, request, hub_id, volunteer_id):
+    hub = trips.get_item(table, trips.hub_key(hub_id))
+    volunteer = trips.get_item(table, trips.volunteer_key(volunteer_id))
+    shelter = trips.get_item(table, {"pk": f"SHELTER#{request['shelterId']}", "sk": "METADATA"})
+    if not all(
+        item and isinstance(item.get("location"), dict)
+        and all(type(item["location"].get(axis)) in (int, Decimal) for axis in ("x", "y"))
+        for item in (hub, volunteer, shelter)
+    ):
+        raise trips.TripConflict("The hub, volunteer and shelter need locations for dispatch")
+
+    def grid_units(start, end):
+        return abs(start["x"] - end["x"]) + abs(start["y"] - end["y"])
+
+    minutes_per_unit = hub.get("travelMinutesPerGridUnit", 2)
+    if type(minutes_per_unit) not in (int, Decimal) or minutes_per_unit <= 0:
+        raise trips.TripConflict("The selected hub needs a positive simulated travel rate")
+    travel_minutes = (
+        grid_units(volunteer["location"], hub["location"])
+        + grid_units(hub["location"], shelter["location"])
+    ) * minutes_per_unit
+    earliest_arrival = datetime.now(timezone.utc) + timedelta(minutes=float(travel_minutes))
+    # A volunteer arriving before the receiving window opens can wait there.
+    earliest_delivery = max(earliest_arrival, timestamp(request["receivingStartsAt"], "receivingStartsAt"))
+    last_delivery = min(
+        timestamp(request["receivingEndsAt"], "receivingEndsAt"), timestamp(request["neededBy"], "neededBy")
+    )
+    if earliest_delivery > last_delivery:
+        raise trips.TripConflict("The selected volunteer cannot reach the shelter within its receiving window and deadline")
 
 
 def reserve_request(event):
@@ -231,11 +302,18 @@ def reserve_request(event):
     if existing is None:
         return response(404, {"message": "Shelter request not found"})
     request = existing["request"]
-    if "tripId" in request:
-        return reservation_retry(table, request, hub_id, volunteer_id)
+    if request["status"] in {"cancelled", "no_shortage"}:
+        return response(409, {"message": "This request has no shortage available to reserve"})
+    if request.get("tripId"):
+        previous = trips.get_item(table, trips.trip_key(request["tripId"]))
+        if previous is None:
+            raise trips.TripConflict("The request's previous trip could not be found")
+        if previous["trip"]["status"] != "cancelled":
+            return reservation_retry(table, request, hub_id, volunteer_id)
     if request["status"] != "pending_dispatch" or request["shortage"] <= 0:
         return response(409, {"message": "This request has no shortage available to reserve"})
 
+    check_dispatch_time(table, request, hub_id, volunteer_id)
     load = request["shortage"]
     trip_id = str(uuid4())
     trip = {
@@ -300,7 +378,9 @@ def reserve_request(event):
                for reason in reasons):
             raise
         current = table.get_item(Key=key, ConsistentRead=True).get("Item")
-        if current and "tripId" in current["request"]:
+        if current and current["request"].get("tripId") and current["request"]["status"] not in {
+            "pending_dispatch", "cancelled", "no_shortage",
+        }:
             return reservation_retry(table, current["request"], hub_id, volunteer_id)
         return response(409, {"message": "Reservation unavailable. Check hub stock and volunteer availability."})
     return response(201, trip)
@@ -350,7 +430,7 @@ def offer_route(event, route):
     return response(*detours.resolve_offer(table, trip_id, offer_id, decision))
 
 
-def handler(event, _context):
+def handle_api_route(event, _context):
     route = event.get("routeKey")
     if route is None and event.get("action") == "expireDetourOffers":
         return detours.expire_due(request_table())
@@ -382,3 +462,24 @@ def handler(event, _context):
     except trips.TripConflict as error:
         return response(409, {"message": str(error)})
     return response(404, {"message": "Route not found"})
+
+
+def handler(event, context):
+    route = event.get("routeKey")
+    if route is None and event.get("action") == "expireDetourOffers":
+        return handle_api_route(event, context)
+
+    try:
+        browser_auth.principal(event)
+        payload = read_body(event) if route in {
+            "POST /requests", "POST /requests/{requestId}/dispatch", "POST /trips/{tripId}/offers",
+        } else None
+        table = request_table()
+        role, entity_id = browser_auth.authorize_route(table, event, route, payload)
+        if route == "GET /board":
+            return response(200, board.get_board(table, role, entity_id))
+        return handle_api_route(event, context)
+    except browser_auth.AccessDenied as error:
+        return response(error.status_code, {"message": error.message})
+    except ValueError as error:
+        return response(400, {"message": str(error)})

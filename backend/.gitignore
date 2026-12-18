@@ -1,3 +1,4 @@
 .aws-sam/
 __pycache__/
 .venv/
+demo-login-codes*.json
