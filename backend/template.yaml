@@ -1,0 +1,141 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Blanket Run backend
+
+Resources:
+  BlanketRunTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+
+  BlanketRunApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: '$default'
+      FailOnWarnings: true
+      Auth:
+        EnableIamAuthorizer: true
+        DefaultAuthorizer: AWS_IAM
+
+  RequestsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: requests_api.handler
+      Runtime: python3.13
+      Timeout: 10
+      Environment:
+        Variables:
+          BLANKET_RUN_TABLE: !Ref BlanketRunTable
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:ConditionCheckItem
+              Resource: !GetAtt BlanketRunTable.Arn
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:DeleteItem
+              Resource: !GetAtt BlanketRunTable.Arn
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys:
+                    - DETOUR_EXPIRY
+      Events:
+        CreateRequest:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /requests
+        GetRequest:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: GET
+            Path: /requests/{requestId}
+        ReserveRequest:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /requests/{requestId}/dispatch
+        GetTrip:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: GET
+            Path: /trips/{tripId}
+        Pickup:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /trips/{tripId}/pickup
+        Dropoff:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /trips/{tripId}/dropoffs
+        HubCheckIn:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /trips/{tripId}/hub-check-in
+        ReviseRequest:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: PATCH
+            Path: /requests/{requestId}
+        CreateOffer:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /trips/{tripId}/offers
+        GetOffer:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: GET
+            Path: /trips/{tripId}/offers/{offerId}
+        AcceptOffer:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /trips/{tripId}/offers/{offerId}/accept
+        DeclineOffer:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /trips/{tripId}/offers/{offerId}/decline
+        ExpireOffers:
+          Type: Schedule
+          Properties:
+            Schedule: rate(1 minute)
+            Input: '{"action":"expireDetourOffers"}'
+
+Outputs:
+  ApiUrl:
+    Value: !Sub 'https://${BlanketRunApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}'
+  TableName:
+    Value: !Ref BlanketRunTable
