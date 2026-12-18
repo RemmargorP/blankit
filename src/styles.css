@@ -1,0 +1,145 @@
+@import '@fontsource-variable/bricolage-grotesque/standard.css';
+@import '@fontsource-variable/shantell-sans/full.css';
+@import 'tailwindcss';
+
+/*
+ * Blankit · Kantha Quilt world.
+ * White cotton ground, sky-blue block print, running-stitch lines.
+ * Marigold thread = waiting on a person or a clock. Pine = delivered. Berry = conflict.
+ */
+@theme {
+  --font-display: 'Bricolage Grotesque Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-ui: 'Shantell Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-ui);
+
+  --color-snow: #f5fafe;
+  --color-cotton: #ffffff;
+  --color-frost-50: #f5fafe;
+  --color-frost-100: #e8f4fc;
+  --color-frost-200: #cfe8f9;
+  --color-frost-300: #a6d5f5;
+  --color-frost-400: #6bb8ee;
+  --color-frost-500: #3e8fd6;
+  --color-frost-600: #2a74be;
+  --color-frost-700: #1d5fa6;
+  --color-frost-800: #174c86;
+  --color-frost-900: #123a63;
+  --color-ink: #123a63;
+  --color-muted: #48698c;
+
+  --color-marigold-50: #fff8ec;
+  --color-marigold-100: #fff1da;
+  --color-marigold-300: #f7c977;
+  --color-marigold-400: #f2a93b;
+  --color-marigold-700: #8a5a0e;
+
+  --color-pine-50: #f0faf4;
+  --color-pine-100: #e3f6ec;
+  --color-pine-500: #2f9e6b;
+  --color-pine-700: #1d6b45;
+
+  --color-berry-50: #fff5f5;
+  --color-berry-100: #fdecec;
+  --color-berry-500: #d04545;
+  --color-berry-700: #a4302f;
+
+  --radius-quilt: 18px;
+  --shadow-quilt: 0 1px 2px rgb(29 95 166 / 0.08), 0 8px 24px -6px rgb(29 95 166 / 0.14);
+  --shadow-lift: 0 2px 4px rgb(29 95 166 / 0.1), 0 18px 40px -10px rgb(29 95 166 / 0.28);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    background: var(--color-snow);
+    color: var(--color-ink);
+    font-family: var(--font-ui);
+    /* Straight, plain marker voice: no bounce, low informality. */
+    font-variation-settings: 'BNCE' 0, 'INFM' 25, 'SPAC' 0;
+    font-size: 15px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+    font-variation-settings: normal;
+    letter-spacing: -0.015em;
+    text-wrap: balance;
+  }
+  ::selection {
+    background: var(--color-frost-200);
+    color: var(--color-frost-900);
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-frost-400);
+    outline-offset: 2px;
+    border-radius: 8px;
+  }
+  input, textarea, select {
+    caret-color: var(--color-frost-700);
+  }
+  a {
+    text-underline-offset: 3px;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-frost-300) transparent;
+  }
+  input[type='number']::-webkit-inner-spin-button,
+  input[type='number']::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  input[type='number'] {
+    -moz-appearance: textfield;
+  }
+}
+
+@utility num {
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums lining-nums;
+  font-variation-settings: normal;
+  letter-spacing: -0.01em;
+}
+
+/* Running stitch: committed lines. */
+@utility stitch-t {
+  background-image: linear-gradient(90deg, var(--color-frost-200) 0 60%, transparent 60% 100%);
+  background-size: 14px 2px;
+  background-repeat: repeat-x;
+  background-position: 0 0;
+}
+@utility stitch-b {
+  background-image: linear-gradient(90deg, var(--color-frost-200) 0 60%, transparent 60% 100%);
+  background-size: 14px 2px;
+  background-repeat: repeat-x;
+  background-position: 0 100%;
+}
+
+/* Header band: block print from deep indigo-sky to light sky. */
+@utility quilt-band {
+  background:
+    radial-gradient(120% 140% at 100% 0%, rgb(255 255 255 / 0.22), transparent 55%),
+    linear-gradient(100deg, #174c86 0%, #1d5fa6 22%, #3e8fd6 58%, #6bb8ee 100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* The one ambient motion: thread drawn along active routes. */
+@keyframes stitch-pull {
+  to {
+    stroke-dashoffset: -32;
+  }
+}
+.stitch-run {
+  animation: stitch-pull 1.6s linear infinite;
+}
