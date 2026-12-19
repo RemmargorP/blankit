@@ -1,13 +1,14 @@
 """Manage manually requested detours and their expiry."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from boto3.dynamodb.conditions import Key
 
 if __package__:
-    from . import trips
+    from . import activity, trips
 else:
     import trips
+    import activity
 
 
 EXPIRY_PARTITION = "DETOUR_EXPIRY"
@@ -59,6 +60,19 @@ def verify_offer(table, trip, primary, target, submission):
     extra = added_minutes(table, trip, primary, target, submission["position"])
     if extra > 5:
         raise trips.TripConflict("The detour adds more than five minutes")
+    hub = trips.get_item(table, trips.hub_key(trip["hubId"]))
+    shelter = trips.get_item(table, {"pk": f"SHELTER#{target['shelterId']}", "sk": "METADATA"})
+    position = submission["position"]
+    travel = 0
+    if primary["shortage"]:
+        stop = trips.get_item(table, {"pk": f"SHELTER#{primary['shelterId']}", "sk": "METADATA"})["location"]
+        travel += sum(abs(position[axis] - stop[axis]) for axis in ("x", "y"))
+        position = stop
+    travel += sum(abs(position[axis] - shelter["location"][axis]) for axis in ("x", "y"))
+    arrival = datetime.now(timezone.utc) + timedelta(minutes=float(travel * hub.get("travelMinutesPerGridUnit", 2)))
+    deadline = min(datetime.fromisoformat(target[field]) for field in ("neededBy", "receivingEndsAt"))
+    if arrival > deadline:
+        raise trips.TripConflict("The detour cannot meet the target shelter deadline")
     return extra
 
 
@@ -68,7 +82,7 @@ def replay_offer(existing, submission):
     return 200, existing["offer"]
 
 
-def create_offer(table, trip_id, offer_id, submission):
+def create_offer(table, trip_id, offer_id, submission, new_target=None):
     key = trips.offer_key(trip_id, offer_id)
     existing = trips.get_item(table, key)
     if existing:
@@ -76,8 +90,11 @@ def create_offer(table, trip_id, offer_id, submission):
     trip_item = trips.get_item(table, trips.trip_key(trip_id))
     target_key = trips.request_key(submission["targetRequestId"])
     target_item = trips.get_item(table, target_key)
-    if trip_item is None or target_item is None:
+    if trip_item is None or (target_item is None and new_target is None):
         return 404, {"message": "Trip or target request not found"}
+    if new_target is not None and target_item is not None:
+        raise trips.TripConflict("Claim requestId is already in use")
+    target_item = new_target if new_target is not None else target_item
     trip, target = trip_item["trip"], target_item["request"]
     if trip["status"] != "out_for_delivery" or trip.get("activeOfferId"):
         raise trips.TripConflict("The trip must be on the road with no active detour")
@@ -91,14 +108,17 @@ def create_offer(table, trip_id, offer_id, submission):
         "status": "pending", "addedMinutes": extra, "expiresAt": now_epoch() + 180,
         "remainingQuantity": submission["quantity"], "version": 1,
     }
+    changes = {"status": "awaiting_volunteer", "activeOfferId": offer_id, "detourTripId": trip_id}
+    if new_target is not None:
+        target_write = put(table, dict(new_target, request=dict(target, **changes)))
+    else:
+        target_write = trips.versioned_update(table, target_key, "request", target, changes)
     try:
         trips.transaction(table, [
             put(table, {**key, "submission": submission, "offer": offer}),
             put(table, {**expiry_key(offer), "tripId": trip_id, "offerId": offer_id}),
             trips.versioned_update(table, trips.trip_key(trip_id), "trip", trip, {"activeOfferId": offer_id}),
-            trips.versioned_update(table, target_key, "request", target, {
-                "status": "awaiting_volunteer", "activeOfferId": offer_id, "detourTripId": trip_id,
-            }),
+            target_write,
             {"ConditionCheck": trips.version_check(table, trips.request_key(trip["requestId"]), "request", primary)},
         ])
     except trips.TripConflict:
@@ -190,5 +210,9 @@ def expire_due(table):
             _, result = resolve_offer(table, entry["tripId"], entry["offerId"])
         except trips.TripConflict:
             continue
-        expired += result.get("status") == "expired"
+        if result.get("status") == "expired":
+            expired += 1
+            activity.record(table, "system", "scheduler", "detour expired", 200,
+                            {"tripId": result["tripId"], "offerId": result["offerId"],
+                             "requestId": result["targetRequestId"]})
     return {"expired": expired}

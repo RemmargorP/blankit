@@ -1,21 +1,54 @@
 # Blanket Run backend
 
-API Gateway receives actions from the shelter, volunteer, and hub views. Lambda calculates shortages, handles manual volunteer assignments, and applies delivery and detour rules. DynamoDB stores requests, trips, and stock.
+## Delhi demo
+
+For the current 4-hub, 8-shelter and 10-volunteer setup, see the [Delhi handoff](DELHI_HANDOFF.md). The Sydney release walkthrough below describes the earlier dataset.
+
+
+API Gateway receives actions from the shelter, volunteer, and hub views. Lambda calculates shortages, ranks and offers volunteer jobs, and applies delivery and detour rules. DynamoDB stores requests, trips, stock and activity history.
 
 ## 1. Connect API Gateway, Lambda, and DynamoDB
 
-The SAM template defines an HTTP API, a Python 3.13 Lambda function, and an on-demand DynamoDB table. The request routes require AWS IAM authorization for development.
+The SAM template defines an HTTP API, a Python 3.13 request Lambda, a Lambda authorizer and an on-demand DynamoDB table.
+
+### Browser login and dashboard
+
+Use the development API base URL from the stack's `ApiUrl` output. Send the person's private demo code as `Authorization: Bearer <code>`, and `Content-Type: application/json` for JSON bodies. The authorizer looks up a hashed code and the backend derives the role and entity ID from that identity. Missing or invalid authorization is rejected.
+
+The frontend can validate a typed login code by calling `GET /board`. The response includes `actor.role`, `actor.entityId`, `serverTime` (Unix milliseconds), and the `hubs`, `shelters`, `volunteers`, `requests`, `trips`, and `offers` arrays. See [an example board](demo/board.example.json). The catalogs include all 25 demo locations, and request, trip and offer details are scoped to the calling actor. IDs use the existing backend field names. Request dates use ISO 8601, and offer `expiresAt` uses Unix seconds (multiply by 1000 for a JavaScript countdown).
+
+Use runtime login input. Keep demo codes out of the repository, frontend build variables and shared screenshots.
+
+| Action | Authorized actor |
+| --- | --- |
+| Create or revise a request | That shelter |
+| Manually dispatch a request | Request's shelter, selected hub or selected volunteer |
+| Pickup | Assigned hub or volunteer |
+| Drop-off | Assigned volunteer |
+| Check in stock | Original hub |
+| Create a detour offer | Target shelter |
+| Accept or decline an offer | Assigned volunteer |
+
+CORS permits the development UI at `http://localhost:5173`. Set the stack parameter `HostedFrontendOrigin` to the actual HTTPS frontend origin when available. Browser requests use only the `authorization` and `content-type` headers; include the UUID in the request body. Unrelated or unknown records return `404` on reads. Unauthorized mutations return `403`.
 
 | Route | Behavior |
 | --- | --- |
+| `GET /board` | Read the role-scoped dashboard and authenticated actor. |
 | `POST /requests` | Create a shelter request and calculate its current shortage. Returns `201` for creation, `200` for a retry of the original submission, and `409` if that UUID is reused with different data. |
 | `GET /requests/{requestId}` | Read the stored request, shortage, status, and version. Returns `404` if the UUID is unknown. |
 | `POST /requests/{requestId}/dispatch` | Reserve the full shortage using a hub and volunteer selected by the caller. See [Step 4](#step-4-demo-data-and-manual-reservation). |
+| `POST /requests/{requestId}/auto-dispatch` | Find an eligible hub and volunteer, hold stock and offer a job for three minutes. Shelter only. |
+| `POST /trips/{tripId}/accept` / `decline` | Assigned volunteer accepts or declines a dispatch job. |
+| `GET /surplus` | Shelter discovers available spare blankets and added minutes. |
+| `POST /surplus/{tripId}/claim` | Shelter claims spare blankets and creates its request and detour offer together. |
+| `POST /requests/{requestId}/confirm` | Shelter refreshes its confirmation, optionally attesting a phone call. |
+| `PATCH /volunteers/me/shift` | Volunteer changes their own on/off shift status. |
+| `GET /activity` | Read recent events visible to the signed-in actor. |
 | `GET /trips/{tripId}` | Read the latest trip status and stock counts. |
 | `POST /trips/{tripId}/pickup` | Record the actual pickup count and release the hub reservation. |
 | `POST /trips/{tripId}/dropoffs` | Record a delivery to the assigned shelter. |
 | `POST /trips/{tripId}/hub-check-in` | Return remaining stock to the original hub and release the volunteer. |
-| `PATCH /requests/{requestId}` | Revise the shelter's total need and recalculate the shortage. |
+| `PATCH /requests/{requestId}` | Revise need, stock, incoming deliveries or receiving dates, and recalculate the shortage. |
 | `POST /trips/{tripId}/offers` | Request a detour using surplus from a trip already on the road. |
 | `GET /trips/{tripId}/offers/{offerId}` | Read the offer and its expiry. |
 | `POST /trips/{tripId}/offers/{offerId}/accept` | Accept the detour and reserve the offered stock on board. |
@@ -71,7 +104,7 @@ For the 20-blanket example, this creates a trip for 20 blankets, moves `hub-b` f
 - `409` indicates an existing different assignment, a request with no shortage, or a selection that cannot be reserved. For example, `hub-a` has 12 blankets, so it cannot cover the 20-blanket request.
 - `400` indicates invalid input. `404` indicates an unknown request.
 
-The request lookup includes the assigned IDs and updated version after reservation. Hub and volunteer selection is manual during this phase.
+The request lookup includes the assigned IDs and updated version after reservation. This endpoint supports an explicit manual assignment. Dispatch checks travel from volunteer to hub to shelter against the receiving window and deadline, and returns `409` if arrival is too late.
 
 ## Step 5. Complete the normal trip
 
@@ -87,7 +120,7 @@ Send this shape to each movement route. Generate a new UUID for each physical mo
 
 Each movement returns HTTP `200` with the trip as recorded by that operation. A repeat with the same operation ID and quantity returns the same response. Use the trip lookup to fetch the latest state. Invalid input returns `400`, unknown trips return `404`, and invalid transitions, overcounts, or conflicting retries return `409`.
 
-The normal trip uses manual assignment. The dispatch algorithm can later use the travel matrix to choose an eligible hub and volunteer, then call the same reservation flow.
+Automatic and manual trips use the same pickup, delivery and return rules.
 
 ## Step 6. Handle a shelter change and an optional detour
 
@@ -97,6 +130,8 @@ The normal trip uses manual assignment. The dispatch algorithm can later use the
 4. **Deliver and return.** For the primary shelter, use the regular drop-off payload for 5. To deliver 15 to the detour shelter, include the accepted `offerId` in the drop-off payload along with `operationId` and `quantity`. Check 10 blankets into the original hub. If the offer is declined or expires, deliver the primary 5 and check 25 back in. Hub check-in requires the active offer to be resolved, including delivery of accepted detour stock.
 
 An offer permits one extra shelter at a time. The travel comparison uses simulated locations and the hub remains the final stop for check-in. Driver-to-driver handoffs are a stretch goal.
+
+PATCH accepts any subset of `blanketsNeeded`, `blanketsOnHand`, `incomingDeliveries`, `neededBy`, `receivingStartsAt` and `receivingEndsAt`, with `expectedVersion`. Unsupported fields return `400`. A request reduced to zero becomes `cancelled`. Before pickup, the reservation and volunteer are released atomically. On the road, the trip can return its stock to the hub and the request remains cancelled at check-in.
 
 ## Connect the views and verify the demo
 
@@ -108,6 +143,31 @@ An offer permits one extra shelter at a time. The travel comparison uses simulat
 
 Use simulated locations and travel times for the hackathon demo.
 
+## P3 and P4 frontend handoff
+
+### Automatic dispatch
+
+After `POST /requests` returns a positive `shortage`, call `POST /requests/{requestId}/auto-dispatch` as the shelter, with no JSON body needed. The response contains `requestId`, `trip` (or `null` if waiting), and `candidates`. Every candidate explains eligibility or the reason for being skipped. Eligible candidates include their best `hubId`, `travelMinutes`, `tripsToday`, `rank`, and `selected`. The rule first excludes unavailable, off-shift, cooldown, undersized or late candidates. Within five minutes of the fastest eligible route, fewer completed trips today wins, with travel time and ID as deterministic tie-breakers. Counts reset by the India calendar day.
+
+An offered trip is `awaiting_acceptance` with `jobStatus: pending` and `jobExpiresAt` (Unix seconds). Stock and the volunteer are held immediately. Only the selected volunteer may call `POST /trips/{tripId}/accept` or `/decline`, without a body. Accept moves the trip to `reserved`; decline or expiry releases stock and tries the next eligible volunteer. The minute-based scheduler retries waiting requests; if a round has no candidates it waits five minutes before starting another round. A late accept returns `409`. Poll `GET /board` for the current assignment.
+
+### Nearby spare blankets
+
+Call `GET /surplus` as a shelter. The response is `{"surplus": [{"tripId": "<uuid>", "quantity": 25, "addedMinutes": 2, "position": {"x": 3, "y": 2}}]}`. Simulated position is the primary shelter location. Claim with `POST /surplus/{tripId}/claim`:
+
+```json
+{"requestId":"<new UUID>","offerId":"<new UUID>","quantity":15,"requeueOnFailure":true}
+```
+
+The server creates the shelter's new request and the pending detour in the same transaction. Supply `neededBy`, `receivingStartsAt`, and `receivingEndsAt` if the shelter has a specific window; the default is now through the next two hours. Reuse both UUIDs to retry. The response is the regular detour offer, and the existing offer accept/decline and delivery routes apply. A failed or conflicting claim leaves no extra request behind.
+
+### Extra demo controls
+
+- Reconfirmation: `POST /requests/{requestId}/confirm` with `{"expectedVersion": 3}`. Pickup requires shelter confirmation within the last 15 minutes. Editing the request refreshes confirmation and invalidates any earlier bulk phone confirmation.
+- Bulk phone confirmation: after the team actually makes the confirmation call, the shelter sends `{"expectedVersion": 3, "phoneConfirmed": true}` to the confirmation route. Loading 100 or more requires a recent attestation. Phone calling itself is handled by the team.
+- Shift: `PATCH /volunteers/me/shift` with `{"onShift": false}` or `true`. The volunteer must finish their active trip before going off shift. `GET /board` exposes `onShift` and `tripsToday` for volunteers.
+- Activity: `GET /activity` returns `{"activity": [...]}` with recent actor, action, HTTP status, time (Unix seconds), and related IDs. Includes rejected late accepts and scheduled expiry. Events are visible to the actor and parties associated with the request/trip.
+
 ## Run the local backend checks
 
 ```powershell
@@ -115,13 +175,13 @@ python -m pip install "moto[dynamodb]>=5,<6"
 python -m unittest discover -s tests -v
 ```
 
-These tests use Moto to emulate DynamoDB. They cover intake, demo data, reservation, the normal trip, shelter revisions, detour decisions, and the accept-versus-expiry race.
+These tests use Moto to emulate DynamoDB. They cover intake, demo data, reservation, the normal trip, shelter revisions and cancellations, travel deadlines, detour decisions, authorization, and the role-scoped board.
 
 ## Deploy the backend to the Sydney dev stack
 
 1. Sign in to the team's development AWS account and open **CloudShell** in Sydney (`ap-southeast-2`). It comes with the AWS CLI, SAM CLI, and Boto3. [CloudShell tools and credentials](https://docs.aws.amazon.com/cloudshell/latest/userguide/working-with-aws-cli.html)
 2. Run `aws sts get-caller-identity` and check that it reports the intended account and identity. The deployer needs permission to run CloudFormation, upload the Lambda package to S3, and create the API Gateway, Lambda, DynamoDB, and Lambda IAM resources in the template.
-3. Check out the backend update branch in CloudShell and run the following commands from its `backend/` directory.
+3. Check out the backend update branch in CloudShell and run the SAM commands from its `backend/` directory.
 
 ```bash
 export AWS_REGION=ap-southeast-2
@@ -132,12 +192,10 @@ sam deploy --template-file template.yaml --stack-name blanket-run-dev \
 
 Review the CloudFormation change set before confirming. For the existing development stack, only apply an in-place update that preserves the API, stage, table, and their outputs. The Lambda uses the SDK included in its Python runtime. [SAM deploy options](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/sam-cli-command-reference-sam-deploy.html) · [Lambda Python runtime dependencies](https://docs.aws.amazon.com/lambda/latest/dg/python-package.html)
 
-4. After deployment, run the signed smoke check. The active identity needs `execute-api:Invoke` on the two development routes. The check creates one synthetic shelter request and verifies that retry and lookup return the same 20-blanket shortage. [HTTP API IAM authorization](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-access-control-iam.html)
+4. After deployment, create or reuse a private codes file outside the repository and verify the seeded demo and live routes. Replace `YOUR_DEV_ACCOUNT_ID` with the intended account ID:
 
 ```bash
-api_url=$(aws cloudformation describe-stacks --stack-name blanket-run-dev \
-  --region "$AWS_REGION" --query 'Stacks[0].Outputs[?OutputKey==`ApiUrl`].OutputValue | [0]' --output text)
-python3 scripts/smoke_api.py "$api_url"
+python3 -m scripts.verify_release --account YOUR_DEV_ACCOUNT_ID --codes-file "$HOME/blankit-demo-codes.json"
 ```
 
-After the update, run `python3 -m scripts.verify_release --account YOUR_DEV_ACCOUNT_ID` from `backend/`. This inserts missing demo records, creates isolated test stock and trips, and verifies acceptance and scheduled expiry on the live backend. It takes several minutes and leaves the synthetic test records in the development table.
+The release check seeds the 25 demo records, provisions hashed login records, creates isolated synthetic test data and verifies browser authorization, the board, CORS, the normal trip, detour acceptance and scheduled expiry. It takes several minutes. Share the API base URL and relevant demo login codes privately with the frontend developer.

@@ -1,6 +1,6 @@
 """Record pickup, delivery, and return as atomic, retryable stock movements."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 
 class TripConflict(Exception):
@@ -70,7 +70,61 @@ def transaction(table, writes):
         raise TripConflict("Stock, volunteer eligibility, or trip state changed. Refresh before retrying.") from error
 
 
+DISPATCH_EXPIRY = "DISPATCH_EXPIRY"
+CONFIRMATION_MAX_AGE = 15 * 60
+
+
+def now_epoch():
+    return int(datetime.now(timezone.utc).timestamp())
+
+
+def trip_day(now=None):
+    return (datetime.fromtimestamp(now if now is not None else now_epoch(), timezone.utc)
+            + timedelta(hours=5, minutes=30)).date().isoformat()
+
+
+def trips_today(volunteer, now=None):
+    return int(volunteer.get("tripsToday", 0)) if volunteer.get("tripsTodayDate") == trip_day(now) else 0
+
+
+def dispatch_expiry_key(trip):
+    return {"pk": DISPATCH_EXPIRY, "sk": f"{int(trip['jobExpiresAt']):012d}#{trip['tripId']}"}
+
+
+def cancel_reservation(table, trip, status="cancelled"):
+    """Prepare all writes that release a trip before any pickup."""
+    if trip["status"] not in {"reserved", "awaiting_acceptance"}:
+        raise TripConflict("Only a reserved trip can release its original reservation")
+    stock = {"Update": {
+        "TableName": table.name,
+        "Key": hub_key(trip["hubId"]),
+        "UpdateExpression": "SET #available = #available + :reserved, #reserved = #reserved - :reserved",
+        "ConditionExpression": "attribute_exists(#available) AND #reserved >= :reserved",
+        "ExpressionAttributeNames": {"#available": "available", "#reserved": "reserved"},
+        "ExpressionAttributeValues": {":reserved": trip["reservedQuantity"]},
+    }}
+    release = {"Update": {
+        "TableName": table.name,
+        "Key": volunteer_key(trip["volunteerId"]),
+        "UpdateExpression": "SET #availability = :available REMOVE activeTripId",
+        "ConditionExpression": "activeTripId = :trip AND #availability = :busy",
+        "ExpressionAttributeNames": {"#availability": "availability"},
+        "ExpressionAttributeValues": {":trip": trip["tripId"], ":available": "available", ":busy": "busy"},
+    }}
+    changes = {"status": status}
+    writes = [stock, release]
+    if trip["status"] == "awaiting_acceptance":
+        changes.update(jobStatus=status, decidedAt=now_epoch())
+        writes.append({"Delete": {"TableName": table.name, "Key": dispatch_expiry_key(trip)}})
+    return [versioned_update(table, trip_key(trip["tripId"]), "trip", trip, changes), *writes]
+
+
 def pickup(table, trip, request, quantity):
+    now = now_epoch()
+    if now - request.get("confirmedAt", 0) > CONFIRMATION_MAX_AGE:
+        raise TripConflict("Shelter must reconfirm the request before pickup")
+    if quantity >= 100 and now - request.get("phoneConfirmedAt", 0) > CONFIRMATION_MAX_AGE:
+        raise TripConflict("Phone confirmation is required before loading 100 or more blankets")
     reserved = trip["reservedQuantity"]
     planned = min(reserved, request["shortage"])
     spare = min(planned // 20, 10)
@@ -162,6 +216,7 @@ def check_in(table, trip, request, quantity):
     if volunteer is None or volunteer.get("activeTripId") != trip["tripId"]:
         raise TripConflict("This trip is no longer assigned to the volunteer")
 
+    now = now_epoch()
     consecutive = volunteer.get("consecutiveTrips", 0)
     cooldown_due = consecutive + 1 >= 2
     cooldown_until = int(datetime.now(timezone.utc).timestamp()) + 15 * 60 if cooldown_due else 0
@@ -169,7 +224,8 @@ def check_in(table, trip, request, quantity):
         "TableName": table.name,
         "Key": key,
         "UpdateExpression": (
-            "SET #availability = :available, consecutiveTrips = :count, cooldownUntil = :cooldown "
+            "SET #availability = :available, consecutiveTrips = :count, cooldownUntil = :cooldown, "
+            "tripsToday = :daily, tripsTodayDate = :day "
             "REMOVE activeTripId"
         ),
         "ConditionExpression": (
@@ -179,6 +235,7 @@ def check_in(table, trip, request, quantity):
         "ExpressionAttributeValues": {
             ":trip": trip["tripId"], ":available": "available", ":count": 0 if cooldown_due else consecutive + 1,
             ":cooldown": cooldown_until, ":previous": consecutive,
+            ":daily": trips_today(volunteer, now) + 1, ":day": trip_day(now),
         },
     }}
     stock = {"Update": {
@@ -189,9 +246,15 @@ def check_in(table, trip, request, quantity):
         "ExpressionAttributeNames": {"#available": "available"},
         "ExpressionAttributeValues": {":returned": quantity},
     }}
+    if request["blanketsNeeded"] == 0 or request["status"] == "cancelled":
+        status = "cancelled"
+    elif request["shortage"]:
+        status = "delivery_incomplete"
+    else:
+        status = "delivered" if request.get("blanketsDelivered", 0) else "no_shortage"
     return (
         {"returnedQuantity": quantity, "onBoardQuantity": 0, "status": "completed"},
-        {"status": "delivery_incomplete" if request["shortage"] else "delivered"},
+        {"status": status},
         [release, stock],
     )
 
@@ -207,6 +270,35 @@ def replay(action_record, submission):
     if action_record["submission"] != submission:
         return 409, {"message": "operationId is already in use for this trip"}
     return 200, action_record["result"]
+
+
+def record_stop(table, trip, action, offer_id, writes):
+    """Update the volunteer marker and next dispatch origin with the stock movement."""
+    if action == "dropoffs":
+        shelter_id = trip["shelterId"]
+        if offer_id:
+            shelter_id = get_item(table, offer_key(trip["tripId"], offer_id))["offer"]["shelterId"]
+        stop = get_item(table, {"pk": "SHELTER#" + shelter_id, "sk": "METADATA"})
+    else:
+        stop = get_item(table, hub_key(trip["hubId"]))
+    if not stop or "latitudeE6" not in stop:
+        return
+    key = volunteer_key(trip["volunteerId"])
+    for write in writes:
+        update = write.get("Update") or write.get("ConditionCheck")
+        if update and update["Key"] == key:
+            if "ConditionCheck" in write:
+                write["Update"] = write.pop("ConditionCheck")
+            break
+    else:
+        update = {"TableName": table.name, "Key": key, "ConditionExpression": "activeTripId = :trip",
+                  "ExpressionAttributeValues": {":trip": trip["tripId"]}}
+        writes.append({"Update": update})
+    location = "#loc = :loc, latitudeE6 = :lat, longitudeE6 = :lon"
+    expression = update.get("UpdateExpression", "")
+    update["UpdateExpression"] = ("SET " + location + ", " + expression[4:]) if expression else "SET " + location
+    update.setdefault("ExpressionAttributeNames", {})["#loc"] = "location"
+    update["ExpressionAttributeValues"].update({":loc": stop["location"], ":lat": stop["latitudeE6"], ":lon": stop["longitudeE6"]})
 
 
 def record_movement(table, trip_id, operation_id, action, quantity, offer_id=None):
@@ -238,6 +330,8 @@ def record_movement(table, trip_id, operation_id, action, quantity, offer_id=Non
             trip_changes, request_changes, stock_writes = move(table, trip, request, quantity)
         else:
             trip_changes, request_changes, stock_writes = detour_dropoff(table, trip, request, quantity, offer_id)
+        trip_changes["legStartedAt"] = now_epoch()
+        record_stop(table, trip, action, offer_id, stock_writes)
         trip_write = versioned_update(table, key, "trip", trip, trip_changes)
         result = trip_write["Update"]["ExpressionAttributeValues"][":updated"]
         request_write = versioned_update(table, shelter_request_key, "request", request, request_changes)

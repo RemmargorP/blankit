@@ -10,10 +10,16 @@ import boto3
 FIXTURES = Path(__file__).resolve().parents[1] / "demo" / "fixtures.json"
 
 
-def seed_demo(table):
-    with FIXTURES.open(encoding="utf-8") as file:
+def seed_demo(table, fixture_path=FIXTURES, scenario_seed=None):
+    with fixture_path.open(encoding="utf-8") as file:
         fixtures = json.load(file)
 
+    if scenario_seed is not None:
+        from demo.delhi import make_demo
+        fixtures = make_demo(scenario_seed)
+    from datetime import datetime, timezone, timedelta
+    now = datetime.now(timezone.utc)
+    day = (now + timedelta(hours=5, minutes=30)).date().isoformat()
     records = [
         dict(hub, pk=f"HUB#{hub['hubId']}", sk="STOCK", reserved=0,
              travelMinutesPerGridUnit=fixtures["travelMinutesPerGridUnit"])
@@ -24,9 +30,24 @@ def seed_demo(table):
         for shelter in fixtures["shelters"]
     )
     records.extend(
-        dict(volunteer, pk=f"VOLUNTEER#{volunteer['volunteerId']}", sk="METADATA", consecutiveTrips=0)
+        dict(volunteer, pk=f"VOLUNTEER#{volunteer['volunteerId']}", sk="METADATA", consecutiveTrips=volunteer.get("consecutiveTrips", 0),
+             tripsTodayDate=day, cooldownUntil=int(now.timestamp()) + 60 * volunteer["cooldownMinutesLeft"] if volunteer.get("cooldownMinutesLeft") else 0)
         for volunteer in fixtures["volunteers"]
     )
+    if fixtures.get("city") == "Delhi":
+        marker = {"pk": "NETWORK#delhi", "sk": "METADATA"}
+        current = table.get_item(Key=marker, ConsistentRead=True).get("Item")
+        if current:
+            if current["seed"] != fixtures["scenarioSeed"]:
+                raise ValueError("Use a fresh demo table to change scenario seeds")
+            return 0
+        # Reject mixed catalogs and atomically publish the entire new network.
+        if table.scan(Limit=1, ConsistentRead=True)["Items"]:
+            raise ValueError("Delhi requires a fresh demo table; existing inventory is preserved")
+        writes = [{"Put": {"TableName": table.name, "Item": item, "ConditionExpression": "attribute_not_exists(pk)"}}
+                  for item in [*records, dict(marker, seed=fixtures["scenarioSeed"])]]
+        table.meta.client.transact_write_items(TransactItems=writes)
+        return len(records)
     added = 0
     for record in records:
         try:
@@ -41,6 +62,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--table", default="blanket-run-local")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--scenario-seed", type=int)
     args = parser.parse_args()
     dynamodb = boto3.resource(
         "dynamodb",
@@ -65,7 +87,7 @@ def main():
     except dynamodb.meta.client.exceptions.ResourceInUseException:
         table = dynamodb.Table(args.table)
     table.wait_until_exists()
-    added = seed_demo(table)
+    added = seed_demo(table, scenario_seed=args.scenario_seed)
     print(f"Added {added} demo records to {args.table}.")
 
 

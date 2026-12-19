@@ -1,7 +1,7 @@
 import json
 import os
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -9,9 +9,12 @@ import boto3
 from moto import mock_aws
 
 from demo.travel_times import travel_times
-from scripts.seed_demo import seed_demo
+from functools import partial
+from pathlib import Path
+from scripts.seed_demo import seed_demo as seed_catalog
+seed_demo = partial(seed_catalog, fixture_path=Path(__file__).with_name("legacy_fixtures.json"))
 from src import detours
-from src.requests_api import handler, request_table
+from src.requests_api import handle_api_route as handler, request_table
 
 
 class RequestsApiTests(unittest.TestCase):
@@ -39,17 +42,19 @@ class RequestsApiTests(unittest.TestCase):
                 {"AttributeName": "sk", "KeyType": "RANGE"},
             ],
         )
+        start = datetime.now(timezone.utc).replace(microsecond=0)
+        deadline = start + timedelta(hours=2)
         self.payload = {
             "requestId": str(uuid4()),
             "shelterId": "shelter-a",
             "blanketsNeeded": 40,
             "blanketsOnHand": 8,
-            "neededBy": "2026-12-20T18:00:00+05:30",
-            "receivingStartsAt": "2026-12-20T16:00:00+05:30",
-            "receivingEndsAt": "2026-12-20T20:00:00+05:30",
+            "neededBy": deadline.isoformat(),
+            "receivingStartsAt": start.isoformat(),
+            "receivingEndsAt": (deadline + timedelta(hours=2)).isoformat(),
             "incomingDeliveries": [
-                {"quantity": 25, "expectedAt": "2026-12-20T18:01:00+05:30"},
-                {"quantity": 12, "expectedAt": "2026-12-20T12:30:00Z"},
+                {"quantity": 25, "expectedAt": (deadline + timedelta(minutes=1)).isoformat()},
+                {"quantity": 12, "expectedAt": deadline.isoformat()},
             ],
         }
 
@@ -114,7 +119,8 @@ class RequestsApiTests(unittest.TestCase):
     def test_invalid_request_is_rejected_before_storage(self):
         invalid = dict(self.payload, blanketsOnHand=True)
         self.assertEqual(self.post(invalid)["statusCode"], 400)
-        invalid = dict(self.payload, receivingStartsAt="2026-12-20T19:00:00+05:30")
+        deadline = datetime.fromisoformat(self.payload["neededBy"])
+        invalid = dict(self.payload, receivingStartsAt=(deadline + timedelta(hours=1)).isoformat())
         self.assertEqual(self.post(invalid)["statusCode"], 400)
         self.assertEqual(self.get(self.payload["requestId"])["statusCode"], 404)
 
@@ -210,9 +216,44 @@ class RequestsApiTests(unittest.TestCase):
         self.assertEqual(self.post(dict(self.payload, blanketsNeeded=5))["statusCode"], 201)
         self.assertEqual(self.reserve(identifier)["statusCode"], 409)
 
+    def test_dispatch_rejects_expired_requests_and_ones_missing_the_receiving_window(self):
+        seed_demo(request_table())
+        now = datetime.now(timezone.utc)
+        for deadline, start, end in (
+            (now - timedelta(hours=1), now - timedelta(hours=2), now - timedelta(minutes=30)),
+            (now + timedelta(minutes=9), now, now + timedelta(hours=1)),
+            (now + timedelta(hours=1), now, now + timedelta(minutes=9)),
+        ):
+            with self.subTest(deadline=deadline, end=end):
+                payload = dict(
+                    self.payload, requestId=str(uuid4()), incomingDeliveries=[],
+                    blanketsNeeded=20, blanketsOnHand=0,
+                    neededBy=deadline.isoformat(), receivingStartsAt=start.isoformat(),
+                    receivingEndsAt=end.isoformat(),
+                )
+                self.assertEqual(self.post(payload)["statusCode"], 201)
+                reply = self.reserve(payload["requestId"])
+                self.assertEqual(reply["statusCode"], 409, reply)
+                self.assertIn("receiving window and deadline", reply["body"])
+        stock = self.record("HUB#hub-b", "STOCK")
+        self.assertEqual((stock["available"], stock["reserved"]), (24, 0))
+        self.assertEqual(self.record("VOLUNTEER#volunteer-a")["availability"], "available")
+
+        # The selected volunteer's route takes 10 minutes in total. Arriving
+        # before the window opens is feasible when they can wait for it.
+        payload = dict(
+            self.payload, requestId=str(uuid4()), incomingDeliveries=[],
+            blanketsNeeded=20, blanketsOnHand=0,
+            neededBy=(now + timedelta(minutes=30)).isoformat(),
+            receivingStartsAt=(now + timedelta(minutes=20)).isoformat(),
+            receivingEndsAt=(now + timedelta(minutes=25)).isoformat(),
+        )
+        self.assertEqual(self.post(payload)["statusCode"], 201)
+        self.assertEqual(self.reserve(payload["requestId"])["statusCode"], 201)
+
     def test_demo_travel_times_cover_every_location(self):
         matrix = travel_times()
-        self.assertEqual(len(matrix), 25)
+        self.assertEqual(len(matrix), 22)
         for source, row in matrix.items():
             self.assertEqual(row.keys(), matrix.keys())
             self.assertEqual(row[source], 0)
@@ -353,6 +394,100 @@ class RequestsApiTests(unittest.TestCase):
             "routeKey": "PATCH /requests/{requestId}", "pathParameters": {"requestId": identifier},
             "body": json.dumps(payload),
         }, None)
+
+    def patch_request(self, identifier, **fields):
+        current = json.loads(self.get(identifier)["body"])
+        return handler({
+            "routeKey": "PATCH /requests/{requestId}", "pathParameters": {"requestId": identifier},
+            "body": json.dumps({"expectedVersion": current["version"], **fields}),
+        }, None)
+
+    def test_partial_edits_recalculate_shortage_and_validate_all_fields(self):
+        identifier = self.payload["requestId"]
+        self.assertEqual(self.post(self.payload)["statusCode"], 201)
+        edited = self.patch_request(identifier, blanketsOnHand=10)
+        self.assertEqual(edited["statusCode"], 200)
+        self.assertEqual(json.loads(edited["body"])["shortage"], 18)
+        self.assertEqual(json.loads(edited["body"])["blanketsOnHand"], 10)
+
+        new_deadline = datetime.fromisoformat(self.payload["neededBy"]) + timedelta(hours=1)
+        updated = self.patch_request(
+            identifier, neededBy=new_deadline.isoformat(),
+            receivingEndsAt=(new_deadline + timedelta(minutes=10)).isoformat(),
+            receivingStartsAt=(new_deadline - timedelta(minutes=10)).isoformat(),
+            incomingDeliveries=[
+                {"quantity": 9, "expectedAt": new_deadline.isoformat()},
+                {"quantity": 15, "expectedAt": (new_deadline + timedelta(seconds=1)).isoformat()},
+            ],
+        )
+        self.assertEqual(updated["statusCode"], 200, updated)
+        saved = json.loads(updated["body"])
+        self.assertEqual((saved["blanketsOnHand"], saved["shortage"]), (10, 21))
+        self.assertEqual(saved["neededBy"], new_deadline.isoformat())
+        self.assertEqual(saved["receivingEndsAt"], (new_deadline + timedelta(minutes=10)).isoformat())
+        self.assertEqual(saved["receivingStartsAt"], (new_deadline - timedelta(minutes=10)).isoformat())
+
+        for invalid in (
+            {"blanketsOnHand": True},
+            {"incomingDeliveries": [{"quantity": -1, "expectedAt": new_deadline.isoformat()}]},
+            {"receivingStartsAt": (new_deadline + timedelta(days=1)).isoformat()},
+            {"status": "delivered"},
+            {"blanketsNeeded": 10, "shelterId": "shelter-b"},
+            {},
+        ):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.patch_request(identifier, **invalid)["statusCode"], 400)
+        self.assertEqual(json.loads(self.get(identifier)["body"]), saved)
+
+    def test_cancel_before_pickup_releases_stock_and_volunteer_once(self):
+        seed_demo(request_table())
+        identifier = self.payload["requestId"]
+        trip_id = self.new_trip(self.payload)
+        cancelled = self.revise(identifier, 0, expectedVersion=2)
+        self.assertEqual(cancelled["statusCode"], 200, cancelled)
+        request = json.loads(cancelled["body"])
+        self.assertEqual((request["status"], request["shortage"], request["tripId"], request["version"]),
+                         ("cancelled", 0, trip_id, 3))
+        self.assertEqual(self.revise(identifier, 0, expectedVersion=2), cancelled)
+        self.assertEqual(self.record(f"TRIP#{trip_id}")["trip"]["status"], "cancelled")
+        stock = self.record("HUB#hub-b", "STOCK")
+        self.assertEqual((stock["available"], stock["reserved"]), (24, 0))
+        volunteer = self.record("VOLUNTEER#volunteer-a")
+        self.assertEqual((volunteer["availability"], volunteer["consecutiveTrips"]), ("available", 0))
+        self.assertNotIn("activeTripId", volunteer)
+        self.assertEqual(self.move(trip_id, "pickup", 20)["statusCode"], 409)
+        self.assertEqual(self.reserve(identifier)["statusCode"], 409)
+
+    def test_covered_reservation_can_be_dispatched_again_if_shortage_returns(self):
+        seed_demo(request_table())
+        identifier = self.payload["requestId"]
+        trip_id = self.new_trip(self.payload)
+        covered = json.loads(self.patch_request(identifier, blanketsOnHand=40)["body"])
+        self.assertEqual((covered["status"], covered["shortage"]), ("no_shortage", 0))
+        self.assertEqual(self.record(f"TRIP#{trip_id}")["trip"]["status"], "cancelled")
+        reopened = json.loads(self.patch_request(identifier, blanketsOnHand=8)["body"])
+        self.assertEqual((reopened["status"], reopened["shortage"]), ("pending_dispatch", 20))
+        second = self.reserve(identifier)
+        self.assertEqual(second["statusCode"], 201, second)
+        self.assertNotEqual(json.loads(second["body"])["tripId"], trip_id)
+
+    def test_cancel_on_road_stays_cancelled_when_stock_is_returned(self):
+        seed_demo(request_table())
+        identifier = self.payload["requestId"]
+        trip_id = self.new_trip(self.payload)
+        self.assertEqual(self.move(trip_id, "pickup", 20)["statusCode"], 200)
+        cancelled = self.revise(identifier, 0)
+        self.assertEqual(cancelled["statusCode"], 200, cancelled)
+        self.assertEqual(json.loads(cancelled["body"])["status"], "cancelled")
+        self.assertEqual(self.record("HUB#hub-b", "STOCK")["available"], 4)
+        self.assertEqual(self.record("VOLUNTEER#volunteer-a")["availability"], "busy")
+        self.assertEqual(self.move(trip_id, "dropoffs", 1)["statusCode"], 409)
+        self.assertEqual(self.move(trip_id, "hub-check-in", 20)["statusCode"], 200)
+        saved = json.loads(self.get(identifier)["body"])
+        self.assertEqual(saved["status"], "cancelled")
+        self.assertEqual(saved.get("blanketsDelivered", 0), 0)
+        self.assertEqual(self.record("HUB#hub-b", "STOCK")["available"], 24)
+        self.assertEqual(self.record("VOLUNTEER#volunteer-a")["availability"], "available")
 
     def offer(self, trip_id, payload):
         return handler({
