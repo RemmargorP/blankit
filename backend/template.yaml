@@ -117,6 +117,12 @@ Resources:
                     - TRIP#*
                     - ACTIVITY
       Events:
+        CentralStock:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /central/stock
         AutoDispatch:
           Type: HttpApi
           Properties:

@@ -272,6 +272,35 @@ def replay(action_record, submission):
     return 200, action_record["result"]
 
 
+def record_stop(table, trip, action, offer_id, writes):
+    """Update the volunteer marker and next dispatch origin with the stock movement."""
+    if action == "dropoffs":
+        shelter_id = trip["shelterId"]
+        if offer_id:
+            shelter_id = get_item(table, offer_key(trip["tripId"], offer_id))["offer"]["shelterId"]
+        stop = get_item(table, {"pk": "SHELTER#" + shelter_id, "sk": "METADATA"})
+    else:
+        stop = get_item(table, hub_key(trip["hubId"]))
+    if not stop or "latitudeE6" not in stop:
+        return
+    key = volunteer_key(trip["volunteerId"])
+    for write in writes:
+        update = write.get("Update") or write.get("ConditionCheck")
+        if update and update["Key"] == key:
+            if "ConditionCheck" in write:
+                write["Update"] = write.pop("ConditionCheck")
+            break
+    else:
+        update = {"TableName": table.name, "Key": key, "ConditionExpression": "activeTripId = :trip",
+                  "ExpressionAttributeValues": {":trip": trip["tripId"]}}
+        writes.append({"Update": update})
+    location = "#loc = :loc, latitudeE6 = :lat, longitudeE6 = :lon"
+    expression = update.get("UpdateExpression", "")
+    update["UpdateExpression"] = ("SET " + location + ", " + expression[4:]) if expression else "SET " + location
+    update.setdefault("ExpressionAttributeNames", {})["#loc"] = "location"
+    update["ExpressionAttributeValues"].update({":loc": stop["location"], ":lat": stop["latitudeE6"], ":lon": stop["longitudeE6"]})
+
+
 def record_movement(table, trip_id, operation_id, action, quantity, offer_id=None):
     submission = {"action": action, "quantity": quantity}
     if offer_id is not None:
@@ -301,6 +330,8 @@ def record_movement(table, trip_id, operation_id, action, quantity, offer_id=Non
             trip_changes, request_changes, stock_writes = move(table, trip, request, quantity)
         else:
             trip_changes, request_changes, stock_writes = detour_dropoff(table, trip, request, quantity, offer_id)
+        trip_changes["legStartedAt"] = now_epoch()
+        record_stop(table, trip, action, offer_id, stock_writes)
         trip_write = versioned_update(table, key, "trip", trip, trip_changes)
         result = trip_write["Update"]["ExpressionAttributeValues"][":updated"]
         request_write = versioned_update(table, shelter_request_key, "request", request, request_changes)

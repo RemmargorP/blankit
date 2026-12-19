@@ -1,5 +1,10 @@
 # Blanket Run backend
 
+## Delhi demo
+
+For the current 4-hub, 8-shelter and 10-volunteer setup, see the [Delhi handoff](DELHI_HANDOFF.md). The Sydney release walkthrough below describes the earlier dataset.
+
+
 API Gateway receives actions from the shelter, volunteer, and hub views. Lambda calculates shortages, ranks and offers volunteer jobs, and applies delivery and detour rules. DynamoDB stores requests, trips, stock and activity history.
 
 ## 1. Connect API Gateway, Lambda, and DynamoDB

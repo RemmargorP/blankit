@@ -12,11 +12,17 @@ from uuid import uuid4
 import boto3
 from moto import mock_aws
 
-from scripts.seed_demo import seed_demo
+from functools import partial
+from pathlib import Path
+from scripts.seed_demo import seed_demo as seed_catalog
+seed_demo = partial(seed_catalog, fixture_path=Path(__file__).with_name("legacy_fixtures.json"))
 from src import browser_auth, requests_api
 
 
-class BrowserApiIntegrationTests(unittest.TestCase):
+class BrowserApiCase(unittest.TestCase):
+    seed = staticmethod(seed_demo)
+    actor_count = 25
+
     def setUp(self):
         mock = mock_aws()
         mock.start()
@@ -41,9 +47,11 @@ class BrowserApiIntegrationTests(unittest.TestCase):
                 {"AttributeName": "sk", "KeyType": "RANGE"},
             ],
         )
-        self.assertEqual(seed_demo(self.table), 25)
+        self.assertEqual(self.seed(self.table), self.actor_count)
         self.codes = {}
         for item in self.table.scan()["Items"]:
+            if item["pk"].startswith("NETWORK#"):
+                continue
             entity_id = item["pk"].split("#", 1)[1]
             code = secrets.token_urlsafe(32)
             digest = hashlib.sha256(code.encode("ascii")).hexdigest()
@@ -132,6 +140,8 @@ class BrowserApiIntegrationTests(unittest.TestCase):
         self.assertEqual(pending["status"], "pending")
         return source_id, target_id, trip_id, offer["offerId"]
 
+
+class BrowserApiIntegrationTests(BrowserApiCase):
     def test_rejects_anonymous_and_untrusted_identity(self):
         self.call("GET /board", None, 401)
         self.call("POST /requests", None, 401, self.new_request("shelter-a", 1))

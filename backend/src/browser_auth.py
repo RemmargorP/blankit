@@ -145,6 +145,11 @@ def authorize_route(table, event, route, payload=None):
     payload = payload or {}
     arguments = event.get("pathParameters") or {}
 
+    if route == "POST /central/stock":
+        hub = trips.get_item(table, trips.hub_key(entity_id)) if role == "hub" else None
+        if hub and hub.get("hubType") == "central":
+            return role, entity_id
+        raise AccessDenied()
     if route == "GET /board":
         return role, entity_id
     if route == "GET /activity":

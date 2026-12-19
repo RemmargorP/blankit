@@ -9,7 +9,10 @@ import boto3
 from moto import mock_aws
 
 from demo.travel_times import travel_times
-from scripts.seed_demo import seed_demo
+from functools import partial
+from pathlib import Path
+from scripts.seed_demo import seed_demo as seed_catalog
+seed_demo = partial(seed_catalog, fixture_path=Path(__file__).with_name("legacy_fixtures.json"))
 from src import detours
 from src.requests_api import handle_api_route as handler, request_table
 
@@ -250,7 +253,7 @@ class RequestsApiTests(unittest.TestCase):
 
     def test_demo_travel_times_cover_every_location(self):
         matrix = travel_times()
-        self.assertEqual(len(matrix), 25)
+        self.assertEqual(len(matrix), 22)
         for source, row in matrix.items():
             self.assertEqual(row.keys(), matrix.keys())
             self.assertEqual(row[source], 0)

@@ -46,7 +46,8 @@ def rank(table, request, now):
         if test_request and not item["pk"].endswith("-" + test_run):
             continue
         if item["pk"].startswith("HUB#") and item["available"] >= request["shortage"]:
-            hubs.append(item)
+            if shelter.get("serviceHubId", item["hubId"]) == item["hubId"]:
+                hubs.append(item)
         if item["pk"].startswith("VOLUNTEER#"):
             volunteers.append(item)
 

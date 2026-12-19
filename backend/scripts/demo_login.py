@@ -162,6 +162,8 @@ def main():
         session = boto3.Session(profile_name=args.profile, region_name=REGION)
         outputs = development_stack(session, args.account)
         table = session.resource("dynamodb").Table(outputs["TableName"])
+        if not table.get_item(Key={"pk": "NETWORK#delhi", "sk": "METADATA"}, ConsistentRead=True).get("Item"):
+            raise SystemExit("Seed a fresh Delhi table before provisioning Delhi logins.")
         added = provision_demo_logins(table, codes)
         print(f"Created {added} login records. Existing codes were preserved.")
 

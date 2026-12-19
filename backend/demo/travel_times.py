@@ -1,4 +1,4 @@
-"""Export deterministic travel times between all 25 demo locations."""
+"""Export deterministic travel times between all demo locations."""
 
 import json
 from pathlib import Path

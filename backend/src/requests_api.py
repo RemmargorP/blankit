@@ -278,6 +278,9 @@ def check_dispatch_time(table, request, hub_id, volunteer_id):
     ):
         raise trips.TripConflict("The hub, volunteer and shelter need locations for dispatch")
 
+    if shelter.get("serviceHubId", hub_id) != hub_id:
+        raise trips.TripConflict("Choose the serving hub for this shelter")
+
     def grid_units(start, end):
         return abs(start["x"] - end["x"]) + abs(start["y"] - end["y"])
 
@@ -604,6 +607,46 @@ def handle_api_route(event, _context):
     return response(404, {"message": "Route not found"})
 
 
+def central_stock(table, central_id, payload):
+    """Receive a donation or transfer available stock to a delivery hub exactly once."""
+    operation = request_id(payload.get("operationId"), "operationId")
+    amount = quantity(payload.get("quantity"), "quantity", minimum=1)
+    action = payload.get("action")
+    destination = payload.get("destinationHubId")
+    if action not in {"receive", "transfer"}:
+        raise ValueError("action must be receive or transfer")
+    if action == "transfer":
+        destination = entity_id(destination, "destinationHubId")
+        if destination == central_id:
+            raise ValueError("Choose a different delivery hub")
+    elif destination is not None:
+        raise ValueError("A receipt does not take a destinationHubId")
+    receipt = {"operationId": operation, "action": action, "quantity": amount,
+               "hubId": central_id, "destinationHubId": destination}
+    key = {"pk": "CENTRAL#" + central_id, "sk": "STOCK#" + operation}
+    def stock_change(hub, change, kind):
+        statement = {"TableName": table.name, "Key": trips.hub_key(hub),
+                     "UpdateExpression": "ADD #stock :change", "ConditionExpression": "hubType = :kind",
+                     "ExpressionAttributeNames": {"#stock": "available"},
+                     "ExpressionAttributeValues": {":change": change, ":kind": kind}}
+        if change < 0:
+            statement["ConditionExpression"] += " AND #stock >= :minimum"
+            statement["ExpressionAttributeValues"][":minimum"] = -change
+        return {"Update": statement}
+    writes = [dispatch.put(table, dict(key, receipt=receipt)),
+              stock_change(central_id, amount if action == "receive" else -amount, "central")]
+    if destination:
+        writes.append(stock_change(destination, amount, "subhub"))
+    try:
+        trips.transaction(table, writes)
+    except trips.TripConflict:
+        prior = trips.get_item(table, key)
+        if prior and prior["receipt"] == receipt:
+            return response(200, receipt)
+        raise
+    return response(201, receipt)
+
+
 def handler(event, context):
     route = event.get("routeKey")
     if route is None and event.get("action") == "expireDetourOffers":
@@ -622,7 +665,9 @@ def handler(event, context):
             return response(200, {"activity": activity.list_events(table, role, entity_id)})
         if route == "GET /surplus":
             return response(200, {"surplus": list_surplus(table, entity_id)})
-        if route == "PATCH /volunteers/me/shift":
+        if route == "POST /central/stock":
+            result = central_stock(table, entity_id, read_body(event))
+        elif route == "PATCH /volunteers/me/shift":
             result = shift_route(event, entity_id)
         elif route == "POST /surplus/{tripId}/claim":
             result = claim_surplus(event, entity_id)

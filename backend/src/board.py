@@ -13,10 +13,10 @@ else:
 
 
 CATALOG_FIELDS = {
-    "hubs": ("hubId", "location", "available", "reserved", "travelMinutesPerGridUnit"),
-    "shelters": ("shelterId", "location", "opensAt", "closesAt", "timeZone"),
+    "hubs": ("hubId", "name", "hubType", "latitudeE6", "longitudeE6", "location", "available", "reserved", "travelMinutesPerGridUnit"),
+    "shelters": ("shelterId", "name", "serviceHubId", "latitudeE6", "longitudeE6", "location", "opensAt", "closesAt", "timeZone"),
     "volunteers": (
-        "volunteerId", "location", "capacity", "availability", "consecutiveTrips",
+        "volunteerId", "name", "profile", "latitudeE6", "longitudeE6", "location", "capacity", "availability", "consecutiveTrips",
         "cooldownUntil", "tripsToday", "onShift",
     ),
 }
@@ -51,6 +51,39 @@ def is_test_record(record, identifier=""):
         or identifier == "smoke-test"
         or identifier.startswith(("hub-smoke-", "volunteer-smoke-", "shelter-smoke-"))
     )
+
+
+def map_positions(catalogs, active_trips, requests, offers, now):
+    """Interpolate for display only. Actual stock advances on confirmed movements."""
+    volunteers = {v["volunteerId"]: v for v in catalogs["volunteers"]}
+    places = {row[key]: row for group, key in (("hubs", "hubId"), ("shelters", "shelterId"))
+              for row in catalogs[group]}
+    accepted = {(o["tripId"], o["offerId"]): o for o in offers if o["status"] == "accepted"}
+    for trip in active_trips:
+        volunteer = volunteers.get(trip["volunteerId"])
+        started = trip.get("legStartedAt", trip.get("decidedAt"))
+        if not volunteer or "latitudeE6" not in volunteer or not started:
+            continue
+        if trip["status"] == "reserved":
+            stop = trip["hubId"]
+        elif trip["status"] == "out_for_delivery":
+            offer = accepted.get((trip["tripId"], trip.get("activeOfferId")))
+            if requests[trip["requestId"]]["shortage"] and trip["onBoardQuantity"] > trip.get("detourReservedQuantity", 0):
+                stop = trip["shelterId"]
+            elif offer:
+                stop = offer["shelterId"]
+                started = max(started, offer.get("decidedAt", started))
+            else:
+                stop = trip["hubId"]
+        else:
+            continue
+        destination = places[stop]
+        duration = 60 * sum(abs(volunteer["location"][axis] - destination["location"][axis]) for axis in ("x", "y"))
+        fraction = max(0, min(1, (now-int(started)) / max(1, int(duration))))
+        volunteer["displayPosition"] = {
+            field: round(int(volunteer[field]) + fraction * int(destination[field] - volunteer[field]))
+            for field in ("latitudeE6", "longitudeE6")
+        }
 
 
 def get_board(table, role, entity_id):
@@ -119,7 +152,20 @@ def get_board(table, role, entity_id):
     for offer in demo_offers:
         offers_by_trip[offer["tripId"]].append(offer)
 
+    map_positions(catalogs, demo_trips.values(), demo_requests, demo_offers, trip_utils.now_epoch())
+    central = role == "hub" and any(h["hubId"] == entity_id and h.get("hubType") == "central" for h in catalogs["hubs"])
+    overview = {}
+    if central:
+        by_hub = {h["hubId"]: {"available": h["available"], "reserved": h["reserved"], "shortage": 0}
+                  for h in catalogs["hubs"]}
+        serving = {s["shelterId"]: s.get("serviceHubId") for s in catalogs["shelters"]}
+        for request in demo_requests.values():
+            hub = serving.get(request["shelterId"])
+            if hub in by_hub:
+                by_hub[hub]["shortage"] += request["shortage"]
+        overview["hubOverview"] = by_hub
     return {
+        **overview,
         "serverTime": int(datetime.now(timezone.utc).timestamp() * 1000),
         "actor": {"role": role, "entityId": entity_id},
         "hubs": sorted(catalogs["hubs"], key=lambda item: item["hubId"]),
@@ -127,14 +173,14 @@ def get_board(table, role, entity_id):
         "volunteers": sorted(catalogs["volunteers"], key=lambda item: item["volunteerId"]),
         "requests": sorted([
             request for request in demo_requests.values()
-            if browser_auth.request_visible(request, role, entity_id, demo_trips.get(request.get("detourTripId")))
+            if central or browser_auth.request_visible(request, role, entity_id, demo_trips.get(request.get("detourTripId")))
         ], key=lambda item: item["requestId"]),
         "trips": sorted([
             trip for trip in demo_trips.values()
-            if browser_auth.trip_visible(trip, role, entity_id, offers_by_trip[trip["tripId"]])
+            if central or browser_auth.trip_visible(trip, role, entity_id, offers_by_trip[trip["tripId"]])
         ], key=lambda item: item["tripId"]),
         "offers": sorted([
             offer for offer in demo_offers
-            if browser_auth.offer_visible(offer, demo_trips.get(offer["tripId"]), role, entity_id)
+            if central or browser_auth.offer_visible(offer, demo_trips.get(offer["tripId"]), role, entity_id)
         ], key=lambda item: item["offerId"]),
     }

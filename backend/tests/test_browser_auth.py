@@ -9,7 +9,10 @@ from uuid import uuid4
 import boto3
 from moto import mock_aws
 
-from scripts.seed_demo import seed_demo
+from functools import partial
+from pathlib import Path
+from scripts.seed_demo import seed_demo as seed_catalog
+seed_demo = partial(seed_catalog, fixture_path=Path(__file__).with_name("legacy_fixtures.json"))
 from src import board, browser_auth
 
 

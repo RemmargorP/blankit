@@ -1,4 +1,9 @@
 # Blankit
+
+## Delhi backend update
+
+The Delhi demo has four hubs including Kamla Nagar, eight shelters and ten volunteers. The existing Sydney demo is still live. [Delhi integration guide](backend/DELHI_HANDOFF.md)
+
 Blankit - A Pickup to shelter blanket/jacket delivery app, with the help of volunteers, and co-ordination system.
 
 ## Blankit-Backend-update1
