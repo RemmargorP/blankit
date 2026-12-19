@@ -12,16 +12,20 @@ Hey guys, the backend is ready to try locally. Here’s what works:
 
 ## Backend update 2
 
-Aryan, the Priority 1 and 2 work from your TODO is implemented. We now have:
+Aryan, all four sections from your backend TODO are implemented. We now have:
 
 - Private bearer-code login for all 25 demo actors, with role and ownership checks.
 - Browser CORS for localhost on port 5173 and a configurable hosted origin.
 - `GET /board` with the signed-in actor and the data their role can see. [Sample response](backend/demo/board.example.json).
 - Correct cancellation, stock release, deadline checks and request edits.
 
-All 34 local tests passed. We'll use the existing Sydney API URL and share the demo login codes privately. The frontend needs to call the routes documented in the backend README using the code typed at runtime. Automatic job matching and the nearby-spares discovery flow are the next phase.
+- Automatic dispatch ranks volunteers by travel time and trips today, reserves stock, and retries after a decline or expiry.
+- Volunteers can accept or decline a job; shelters can discover and claim nearby spare blankets without creating a separate request first.
+- Activity history, request and bulk phone confirmation, and volunteer shift controls.
 
-**When you’re around tomorrow**, go ahead and try connecting the frontend! Drop the repo + branch here (a zip works too), and a preview link if you have one. Lmk how you're doing login, which screens are still on fake data, and what felt confusing in the UI. I'll handle the AWS update on my end.
+All 38 local tests passed. We use the existing Sydney API URL and will share the demo login codes privately. Call the routes in the backend README using the code entered at runtime.
+
+**When you’re around tomorrow**, go ahead and try connecting the frontend! Lmk once the browser login, board, dispatch and surplus popup are connected. Send the hosted frontend URL when you have one so we can allow its origin in CORS, and tell me if you hit any API errors.
 
 Also agreed on the problem-statement research. Let's find out from shelters, donation hubs and volunteers what they actually struggle with. How do they track shortages right now? What happens if a delivery changes midway, or a volunteer can't make it? Which steps take the most time? We can use that to make the UI and our demo more focused.
 

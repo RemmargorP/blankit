@@ -147,12 +147,23 @@ def authorize_route(table, event, route, payload=None):
 
     if route == "GET /board":
         return role, entity_id
+    if route == "GET /activity":
+        return role, entity_id
+    if route in {"GET /surplus", "POST /surplus/{tripId}/claim"}:
+        if role == "shelter" and actor_record_exists(table, role, entity_id):
+            return role, entity_id
+        raise AccessDenied()
+    if route == "PATCH /volunteers/me/shift":
+        if role == "volunteer" and actor_record_exists(table, role, entity_id):
+            return role, entity_id
+        raise AccessDenied()
     if route == "POST /requests":
         if role == "shelter" and payload.get("shelterId") == entity_id:
             return role, entity_id
         raise AccessDenied()
 
-    if route in {"GET /requests/{requestId}", "PATCH /requests/{requestId}", "POST /requests/{requestId}/dispatch"}:
+    if route in {"GET /requests/{requestId}", "PATCH /requests/{requestId}", "POST /requests/{requestId}/dispatch",
+                 "POST /requests/{requestId}/auto-dispatch", "POST /requests/{requestId}/confirm"}:
         identifier = uuid_argument(arguments.get("requestId"), "requestId")
         request = domain_record(table, trips.request_key(identifier), "request")
         if route == "GET /requests/{requestId}":
@@ -178,6 +189,7 @@ def authorize_route(table, event, route, payload=None):
         "POST /trips/{tripId}/dropoffs", "POST /trips/{tripId}/hub-check-in",
         "POST /trips/{tripId}/offers", "GET /trips/{tripId}/offers/{offerId}",
         "POST /trips/{tripId}/offers/{offerId}/accept", "POST /trips/{tripId}/offers/{offerId}/decline",
+        "POST /trips/{tripId}/accept", "POST /trips/{tripId}/decline",
     }
     if route not in trip_routes:
         raise AccessDenied()
@@ -210,6 +222,7 @@ def authorize_route(table, event, route, payload=None):
         "POST /trips/{tripId}/dropoffs",
         "POST /trips/{tripId}/offers/{offerId}/accept",
         "POST /trips/{tripId}/offers/{offerId}/decline",
+        "POST /trips/{tripId}/accept", "POST /trips/{tripId}/decline",
     }:
         return role, entity_id
     raise AccessDenied()

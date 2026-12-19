@@ -43,8 +43,8 @@ class BrowserApiIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(seed_demo(self.table), 25)
         self.codes = {}
-        for entity_id in ("shelter-a", "shelter-b", "shelter-c",
-                          "hub-d", "hub-b", "volunteer-a", "volunteer-b"):
+        for item in self.table.scan()["Items"]:
+            entity_id = item["pk"].split("#", 1)[1]
             code = secrets.token_urlsafe(32)
             digest = hashlib.sha256(code.encode("ascii")).hexdigest()
             self.codes[entity_id] = code
@@ -188,6 +188,91 @@ class BrowserApiIntegrationTests(unittest.TestCase):
         hub = next(item for item in hub_board["hubs"] if item["hubId"] == "hub-d")
         self.assertEqual((hub["available"], hub["reserved"]), (25, 0))
         self.assertEqual(hub_board["trips"][0]["status"], "completed")
+
+    def test_auto_dispatch_declines_reassigns_and_counts_completed_trip(self):
+        payload = self.new_request("shelter-a", 10)
+        identifier = payload["requestId"]
+        self.call("POST /requests", "shelter-a", 201, payload)
+        result = self.call("POST /requests/{requestId}/auto-dispatch", "shelter-a", 201, requestId=identifier)
+        first = result["trip"]
+        self.assertEqual(len(result["candidates"]), 6)
+        self.assertEqual(first["status"], "awaiting_acceptance")
+        self.assertEqual(sum(item.get("selected", False) for item in result["candidates"]), 1)
+        self.move("pickup", first["hubId"], first["tripId"], 10, expected=409)
+        self.call("POST /trips/{tripId}/decline", first["volunteerId"], 200, tripId=first["tripId"])
+        request = self.call("GET /requests/{requestId}", "shelter-a", 200, requestId=identifier)
+        second = self.call("GET /trips/{tripId}", "shelter-a", 200, tripId=request["tripId"])
+        self.assertNotEqual(first["volunteerId"], second["volunteerId"])
+        self.call("POST /trips/{tripId}/accept", first["volunteerId"], 409, tripId=first["tripId"])
+        self.call("POST /trips/{tripId}/accept", second["volunteerId"], 200, tripId=second["tripId"])
+        self.move("pickup", second["hubId"], second["tripId"], 10)
+        self.move("dropoffs", second["volunteerId"], second["tripId"], 10)
+        self.move("hub-check-in", second["hubId"], second["tripId"], 0)
+        board = self.call("GET /board", second["volunteerId"], 200)
+        volunteer = next(item for item in board["volunteers"] if item["volunteerId"] == second["volunteerId"])
+        self.assertEqual(volunteer["tripsToday"], 1)
+        log = self.call("GET /activity", first["volunteerId"], 200)["activity"]
+        self.assertTrue(any(event["httpStatus"] == 409 and event["action"].endswith("/accept") for event in log))
+
+    def test_auto_dispatch_timer_expires_and_reassigns(self):
+        payload = self.new_request("shelter-a", 10)
+        identifier = payload["requestId"]
+        self.call("POST /requests", "shelter-a", 201, payload)
+        first = self.call("POST /requests/{requestId}/auto-dispatch", "shelter-a", 201, requestId=identifier)["trip"]
+        with patch("src.trips.now_epoch", return_value=first["jobExpiresAt"]):
+            result = requests_api.handler({"action": "expireDetourOffers"}, None)
+            self.assertEqual(result["jobsExpired"], 1)
+            self.call("POST /trips/{tripId}/accept", first["volunteerId"], 409, tripId=first["tripId"])
+        request = self.call("GET /requests/{requestId}", "shelter-a", 200, requestId=identifier)
+        self.assertNotEqual(request["volunteerId"], first["volunteerId"])
+
+    def test_surplus_discovery_and_atomic_claim_without_existing_request(self):
+        source = self.new_request("shelter-a", 30)
+        identifier = source["requestId"]
+        self.call("POST /requests", "shelter-a", 201, source)
+        trip = self.call("POST /requests/{requestId}/dispatch", "hub-d", 201,
+                         {"hubId": "hub-d", "volunteerId": "volunteer-a"}, requestId=identifier)
+        trip_id = trip["tripId"]
+        self.move("pickup", "hub-d", trip_id, 30)
+        current = self.call("GET /requests/{requestId}", "shelter-a", 200, requestId=identifier)
+        self.call("PATCH /requests/{requestId}", "shelter-a", 200, {"blanketsNeeded": 5, "expectedVersion": current["version"]}, requestId=identifier)
+        available = self.call("GET /surplus", "shelter-b", 200)["surplus"]
+        self.assertEqual([(item["tripId"], item["quantity"]) for item in available], [(trip_id, 25)])
+        claim = {"requestId": str(uuid4()), "offerId": str(uuid4()), "quantity": 15, "requeueOnFailure": True}
+        offer = self.call("POST /surplus/{tripId}/claim", "shelter-b", 201, claim, tripId=trip_id)
+        self.assertEqual(offer["status"], "pending")
+        self.assertEqual(self.call("POST /surplus/{tripId}/claim", "shelter-b", 200, claim, tripId=trip_id), offer)
+        rejected = dict(claim, requestId=str(uuid4()), offerId=str(uuid4()))
+        self.call("POST /surplus/{tripId}/claim", "shelter-c", 409, rejected, tripId=trip_id)
+        self.assertNotIn("Item", self.table.get_item(Key={"pk": "REQUEST#" + rejected["requestId"], "sk": "METADATA"}))
+        self.call("POST /trips/{tripId}/offers/{offerId}/accept", "volunteer-a", 200, tripId=trip_id, offerId=offer["offerId"])
+        self.move("dropoffs", "volunteer-a", trip_id, 5)
+        self.move("dropoffs", "volunteer-a", trip_id, 15, offerId=offer["offerId"])
+        self.move("hub-check-in", "hub-d", trip_id, 10)
+
+    def test_shift_reconfirmation_and_phone_confirmation(self):
+        self.call("PATCH /volunteers/me/shift", "volunteer-a", 200, {"onShift": False})
+        payload = self.new_request("shelter-a", 100)
+        identifier = payload["requestId"]
+        created = self.call("POST /requests", "shelter-a", 201, payload)
+        self.table.update_item(Key={"pk": "HUB#hub-d", "sk": "STOCK"}, UpdateExpression="SET #a = :n",
+                               ExpressionAttributeNames={"#a": "available"}, ExpressionAttributeValues={":n": 150})
+        self.table.update_item(Key={"pk": "VOLUNTEER#volunteer-a", "sk": "METADATA"}, UpdateExpression="SET #capacity = :n",
+                               ExpressionAttributeNames={"#capacity": "capacity"}, ExpressionAttributeValues={":n": 150})
+        assignment = {"hubId": "hub-d", "volunteerId": "volunteer-a"}
+        self.call("POST /requests/{requestId}/dispatch", "hub-d", 409, assignment, requestId=identifier)
+        self.call("PATCH /volunteers/me/shift", "volunteer-a", 200, {"onShift": True})
+        trip = self.call("POST /requests/{requestId}/dispatch", "hub-d", 201, assignment, requestId=identifier)
+        self.call("PATCH /volunteers/me/shift", "volunteer-a", 409, {"onShift": False})
+        with patch("src.trips.now_epoch", return_value=created["confirmedAt"] + 901):
+            self.move("pickup", "hub-d", trip["tripId"], 100, expected=409)
+            current = self.call("GET /requests/{requestId}", "shelter-a", 200, requestId=identifier)
+            confirmed = self.call("POST /requests/{requestId}/confirm", "shelter-a", 200,
+                                  {"expectedVersion": current["version"]}, requestId=identifier)
+            self.move("pickup", "hub-d", trip["tripId"], 100, expected=409)
+            self.call("POST /requests/{requestId}/confirm", "shelter-a", 200,
+                      {"expectedVersion": confirmed["version"], "phoneConfirmed": True}, requestId=identifier)
+            self.move("pickup", "hub-d", trip["tripId"], 100)
 
 
 if __name__ == "__main__":

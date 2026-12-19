@@ -208,7 +208,9 @@
       "capacity": 30,
       "availability": "busy",
       "consecutiveTrips": 0,
-      "activeTripId": "aeb04548-65d5-46e3-b6cd-0cb28f0001e5"
+      "activeTripId": "aeb04548-65d5-46e3-b6cd-0cb28f0001e5",
+      "onShift": true,
+      "tripsToday": 0
     },
     {
       "volunteerId": "volunteer-b",
@@ -218,7 +220,9 @@
       },
       "capacity": 25,
       "availability": "available",
-      "consecutiveTrips": 0
+      "consecutiveTrips": 0,
+      "onShift": true,
+      "tripsToday": 0
     },
     {
       "volunteerId": "volunteer-c",
@@ -228,7 +232,9 @@
       },
       "capacity": 18,
       "availability": "available",
-      "consecutiveTrips": 0
+      "consecutiveTrips": 0,
+      "onShift": true,
+      "tripsToday": 0
     },
     {
       "volunteerId": "volunteer-d",
@@ -238,7 +244,9 @@
       },
       "capacity": 40,
       "availability": "unavailable",
-      "consecutiveTrips": 0
+      "consecutiveTrips": 0,
+      "onShift": false,
+      "tripsToday": 0
     },
     {
       "volunteerId": "volunteer-e",
@@ -248,7 +256,9 @@
       },
       "capacity": 50,
       "availability": "available",
-      "consecutiveTrips": 0
+      "consecutiveTrips": 0,
+      "onShift": true,
+      "tripsToday": 0
     },
     {
       "volunteerId": "volunteer-f",
@@ -258,7 +268,9 @@
       },
       "capacity": 25,
       "availability": "available",
-      "consecutiveTrips": 0
+      "consecutiveTrips": 0,
+      "onShift": true,
+      "tripsToday": 0
     }
   ],
   "requests": [
@@ -276,7 +288,8 @@
       "version": 4,
       "tripId": "aeb04548-65d5-46e3-b6cd-0cb28f0001e5",
       "hubId": "hub-d",
-      "volunteerId": "volunteer-a"
+      "volunteerId": "volunteer-a",
+      "confirmedAt": 1797635408
     },
     {
       "requestId": "a70a04fb-d1d9-4169-ad38-6d053d02a48a",
@@ -291,7 +304,8 @@
       "status": "awaiting_volunteer",
       "version": 2,
       "activeOfferId": "84d2074d-14e9-426d-9346-576a72a88e6a",
-      "detourTripId": "aeb04548-65d5-46e3-b6cd-0cb28f0001e5"
+      "detourTripId": "aeb04548-65d5-46e3-b6cd-0cb28f0001e5",
+      "confirmedAt": 1797635408
     }
   ],
   "trips": [

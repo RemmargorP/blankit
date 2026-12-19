@@ -107,6 +107,7 @@ Resources:
                 ForAllValues:StringEquals:
                   dynamodb:LeadingKeys:
                     - DETOUR_EXPIRY
+                    - DISPATCH_EXPIRY
             - Effect: Allow
               Action: dynamodb:Query
               Resource: !GetAtt BlanketRunTable.Arn
@@ -114,7 +115,56 @@ Resources:
                 ForAllValues:StringLike:
                   dynamodb:LeadingKeys:
                     - TRIP#*
+                    - ACTIVITY
       Events:
+        AutoDispatch:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /requests/{requestId}/auto-dispatch
+        ConfirmRequest:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /requests/{requestId}/confirm
+        AcceptJob:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /trips/{tripId}/accept
+        DeclineJob:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /trips/{tripId}/decline
+        GetSurplus:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: GET
+            Path: /surplus
+        ClaimSurplus:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /surplus/{tripId}/claim
+        VolunteerShift:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: PATCH
+            Path: /volunteers/me/shift
+        GetActivity:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: GET
+            Path: /activity
         GetBoard:
           Type: HttpApi
           Properties:

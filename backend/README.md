@@ -1,6 +1,6 @@
 # Blanket Run backend
 
-API Gateway receives actions from the shelter, volunteer, and hub views. Lambda calculates shortages, handles manual assignments, and applies delivery and detour rules. DynamoDB stores requests, trips, and stock.
+API Gateway receives actions from the shelter, volunteer, and hub views. Lambda calculates shortages, ranks and offers volunteer jobs, and applies delivery and detour rules. DynamoDB stores requests, trips, stock and activity history.
 
 ## 1. Connect API Gateway, Lambda, and DynamoDB
 
@@ -32,6 +32,13 @@ CORS permits the development UI at `http://localhost:5173`. Set the stack parame
 | `POST /requests` | Create a shelter request and calculate its current shortage. Returns `201` for creation, `200` for a retry of the original submission, and `409` if that UUID is reused with different data. |
 | `GET /requests/{requestId}` | Read the stored request, shortage, status, and version. Returns `404` if the UUID is unknown. |
 | `POST /requests/{requestId}/dispatch` | Reserve the full shortage using a hub and volunteer selected by the caller. See [Step 4](#step-4-demo-data-and-manual-reservation). |
+| `POST /requests/{requestId}/auto-dispatch` | Find an eligible hub and volunteer, hold stock and offer a job for three minutes. Shelter only. |
+| `POST /trips/{tripId}/accept` / `decline` | Assigned volunteer accepts or declines a dispatch job. |
+| `GET /surplus` | Shelter discovers available spare blankets and added minutes. |
+| `POST /surplus/{tripId}/claim` | Shelter claims spare blankets and creates its request and detour offer together. |
+| `POST /requests/{requestId}/confirm` | Shelter refreshes its confirmation, optionally attesting a phone call. |
+| `PATCH /volunteers/me/shift` | Volunteer changes their own on/off shift status. |
+| `GET /activity` | Read recent events visible to the signed-in actor. |
 | `GET /trips/{tripId}` | Read the latest trip status and stock counts. |
 | `POST /trips/{tripId}/pickup` | Record the actual pickup count and release the hub reservation. |
 | `POST /trips/{tripId}/dropoffs` | Record a delivery to the assigned shelter. |
@@ -92,7 +99,7 @@ For the 20-blanket example, this creates a trip for 20 blankets, moves `hub-b` f
 - `409` indicates an existing different assignment, a request with no shortage, or a selection that cannot be reserved. For example, `hub-a` has 12 blankets, so it cannot cover the 20-blanket request.
 - `400` indicates invalid input. `404` indicates an unknown request.
 
-The request lookup includes the assigned IDs and updated version after reservation. Hub and volunteer selection is manual during this phase. Dispatch checks travel from volunteer to hub to shelter against the receiving window and deadline, and returns `409` if arrival is too late.
+The request lookup includes the assigned IDs and updated version after reservation. This endpoint supports an explicit manual assignment. Dispatch checks travel from volunteer to hub to shelter against the receiving window and deadline, and returns `409` if arrival is too late.
 
 ## Step 5. Complete the normal trip
 
@@ -108,7 +115,7 @@ Send this shape to each movement route. Generate a new UUID for each physical mo
 
 Each movement returns HTTP `200` with the trip as recorded by that operation. A repeat with the same operation ID and quantity returns the same response. Use the trip lookup to fetch the latest state. Invalid input returns `400`, unknown trips return `404`, and invalid transitions, overcounts, or conflicting retries return `409`.
 
-The normal trip uses manual assignment. The dispatch algorithm can later use the travel matrix to choose an eligible hub and volunteer, then call the same reservation flow.
+Automatic and manual trips use the same pickup, delivery and return rules.
 
 ## Step 6. Handle a shelter change and an optional detour
 
@@ -130,6 +137,31 @@ PATCH accepts any subset of `blanketsNeeded`, `blanketsOnHand`, `incomingDeliver
 - **Concurrency checks** cover simultaneous dispatches against one request, two requests competing for the same stock or volunteer, duplicate pickup/drop-off/check-in submissions, and Accept racing with expiry. Each physical movement must be recorded once.
 
 Use simulated locations and travel times for the hackathon demo.
+
+## P3 and P4 frontend handoff
+
+### Automatic dispatch
+
+After `POST /requests` returns a positive `shortage`, call `POST /requests/{requestId}/auto-dispatch` as the shelter, with no JSON body needed. The response contains `requestId`, `trip` (or `null` if waiting), and `candidates`. Every candidate explains eligibility or the reason for being skipped. Eligible candidates include their best `hubId`, `travelMinutes`, `tripsToday`, `rank`, and `selected`. The rule first excludes unavailable, off-shift, cooldown, undersized or late candidates. Within five minutes of the fastest eligible route, fewer completed trips today wins, with travel time and ID as deterministic tie-breakers. Counts reset by the India calendar day.
+
+An offered trip is `awaiting_acceptance` with `jobStatus: pending` and `jobExpiresAt` (Unix seconds). Stock and the volunteer are held immediately. Only the selected volunteer may call `POST /trips/{tripId}/accept` or `/decline`, without a body. Accept moves the trip to `reserved`; decline or expiry releases stock and tries the next eligible volunteer. The minute-based scheduler retries waiting requests; if a round has no candidates it waits five minutes before starting another round. A late accept returns `409`. Poll `GET /board` for the current assignment.
+
+### Nearby spare blankets
+
+Call `GET /surplus` as a shelter. The response is `{"surplus": [{"tripId": "<uuid>", "quantity": 25, "addedMinutes": 2, "position": {"x": 3, "y": 2}}]}`. Simulated position is the primary shelter location. Claim with `POST /surplus/{tripId}/claim`:
+
+```json
+{"requestId":"<new UUID>","offerId":"<new UUID>","quantity":15,"requeueOnFailure":true}
+```
+
+The server creates the shelter's new request and the pending detour in the same transaction. Supply `neededBy`, `receivingStartsAt`, and `receivingEndsAt` if the shelter has a specific window; the default is now through the next two hours. Reuse both UUIDs to retry. The response is the regular detour offer, and the existing offer accept/decline and delivery routes apply. A failed or conflicting claim leaves no extra request behind.
+
+### Extra demo controls
+
+- Reconfirmation: `POST /requests/{requestId}/confirm` with `{"expectedVersion": 3}`. Pickup requires shelter confirmation within the last 15 minutes. Editing the request refreshes confirmation and invalidates any earlier bulk phone confirmation.
+- Bulk phone confirmation: after the team actually makes the confirmation call, the shelter sends `{"expectedVersion": 3, "phoneConfirmed": true}` to the confirmation route. Loading 100 or more requires a recent attestation. Phone calling itself is handled by the team.
+- Shift: `PATCH /volunteers/me/shift` with `{"onShift": false}` or `true`. The volunteer must finish their active trip before going off shift. `GET /board` exposes `onShift` and `tripsToday` for volunteers.
+- Activity: `GET /activity` returns `{"activity": [...]}` with recent actor, action, HTTP status, time (Unix seconds), and related IDs. Includes rejected late accepts and scheduled expiry. Events are visible to the actor and parties associated with the request/trip.
 
 ## Run the local backend checks
 

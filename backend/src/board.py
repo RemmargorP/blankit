@@ -6,9 +6,10 @@ from datetime import datetime, timezone
 from boto3.dynamodb.conditions import Attr
 
 if __package__:
-    from . import browser_auth
+    from . import browser_auth, trips as trip_utils
 else:
     import browser_auth
+    import trips as trip_utils
 
 
 CATALOG_FIELDS = {
@@ -16,7 +17,7 @@ CATALOG_FIELDS = {
     "shelters": ("shelterId", "location", "opensAt", "closesAt", "timeZone"),
     "volunteers": (
         "volunteerId", "location", "capacity", "availability", "consecutiveTrips",
-        "cooldownUntil", "tripsToday",
+        "cooldownUntil", "tripsToday", "onShift",
     ),
 }
 
@@ -68,7 +69,10 @@ def get_board(table, role, entity_id):
             names = CATALOG_FIELDS["volunteers"]
             if role == "volunteer" and item.get("volunteerId") == entity_id:
                 names = (*names, "activeTripId")
-            catalogs["volunteers"].append(fields(item, names))
+            volunteer = fields(item, names)
+            volunteer["tripsToday"] = trip_utils.trips_today(item)
+            volunteer["onShift"] = item.get("onShift", item.get("availability") != "unavailable")
+            catalogs["volunteers"].append(volunteer)
         elif prefix == "REQUEST" and sort_key == "METADATA" and "request" in item:
             requests[identifier] = item["request"]
         elif prefix == "TRIP" and sort_key == "METADATA" and "trip" in item:
