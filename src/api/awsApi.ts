@@ -6,12 +6,13 @@ import { ApiError, type Actor, type Role, type UrgentCall } from './types';
 /**
  * Client for the AWS backend in backend/ (API Gateway → Lambda → DynamoDB).
  *
- * Each person signs in with their own demo code, typed in or loaded from the
- * private codes file while the app is running. Codes live in this tab's
- * sessionStorage only: never in the build, the URL or localStorage. The Android
- * app keeps them in its own private storage, so a phone stays signed in. The backend
- * works out who is calling from the code. Only the admin code may name somebody
- * to act as (X-Act-As); the backend ignores that header from everyone else.
+ * Each person signs in with a username and password, which the server swaps for
+ * a random code that lasts a week. The admin signs in with the admin code itself.
+ * Passwords are never kept. Codes live in this tab's sessionStorage only: never in
+ * the build, the URL or localStorage. The Android app keeps them in its own private
+ * storage, so a phone stays signed in. The backend works out who is calling from the
+ * code. Only the admin code may name somebody to act as (X-Act-As); the backend
+ * ignores that header from everyone else.
  */
 
 interface Login {
@@ -26,7 +27,8 @@ interface Login {
 
 type Key = Pick<Login, 'code'> & Partial<Login>;
 
-const STORE = 'blankit.logins.v2';
+const STORE = 'blankit.logins.v3';
+const NO_SERVER = 'Can’t reach the server. Check your connection and try again.';
 /** android/ adds this word to the browser name. */
 const store = navigator.userAgent.includes('BlankitApp') ? localStorage : sessionStorage;
 const ROLES: Role[] = ['hub', 'shelter', 'volunteer'];
@@ -93,57 +95,55 @@ export function createAwsApi(base: string): BlankitApi {
     await call(actor, 'POST', `/requests/${r.requestId}/auto-dispatch`).catch(() => undefined);
   }
 
-  async function signIn(input: string): Promise<Actor[]> {
-    const text = input.trim();
-    let found: { code: string; role?: Role; id?: string }[];
-    if (text.startsWith('{')) {
-      let file: Partial<Record<Role, Record<string, string>>> & { admin?: string };
-      try {
-        file = JSON.parse(text);
-      } catch {
-        throw new Error('That file isn’t valid JSON.');
-      }
-      found = file.admin ? [{ code: file.admin }] : ROLES.flatMap((role) => Object.entries(file[role] ?? {}).map(([id, code]) => ({ role, id, code })));
-      if (found.length === 0) throw new Error('No login codes found in that file.');
-    } else {
-      found = [{ code: text.replace(/^Bearer\s+/i, '') }];
-    }
-    if (found.some((f) => typeof f.code !== 'string' || !CODE.test(f.code))) throw new Error(found.length > 1 ? 'Some codes in that file are not in the expected format.' : 'That doesn’t look like a login code. Copy the whole code, without quotes.');
-
+  /** The server names the person behind this code, so the app never has to trust what was typed. */
+  async function enter(code: string, wantAdmin: boolean, refused: string): Promise<Actor[]> {
     let raw: RawBoard;
     try {
-      raw = await send<RawBoard>(found[0], 'GET', '/board');
+      raw = await send<RawBoard>({ code }, 'GET', '/board');
     } catch (e) {
-      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) throw new Error('The server didn’t accept that code. Codes only work with the demo data they were made for.');
-      if (e instanceof ApiError) throw e;
-      throw new Error('Can’t reach the server. Check your connection and try again.');
+      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) throw new Error(refused);
+      throw e instanceof ApiError ? e : new Error(NO_SERVER);
     }
     const admin = raw.actor.admin === true;
-    // The admin code is everybody at once.
-    if (admin) {
-      const { code } = found[0];
-      found = [
-        ...raw.hubs.map((h) => ({ role: 'hub' as Role, id: h.hubId, code })),
-        ...raw.shelters.map((s) => ({ role: 'shelter' as Role, id: s.shelterId, code })),
-        ...raw.volunteers.map((v) => ({ role: 'volunteer' as Role, id: v.volunteerId, code })),
-      ];
-    }
-    const fresh = found.map<Login>((f) => {
-      const role = f.role ?? raw.actor.role;
-      const id = f.id ?? raw.actor.entityId;
-      return { role, id, code: f.code, name: nameOf(raw, role, id), main: role === 'hub' && raw.hubs.some((h) => h.hubId === id && h.hubType === 'central'), ...(admin ? { admin } : {}) };
-    });
+    if (admin !== wantAdmin) throw new Error(refused);
+    const found: { role: Role; id: string }[] = admin
+      ? [
+          ...raw.hubs.map((h) => ({ role: 'hub' as Role, id: h.hubId })),
+          ...raw.shelters.map((s) => ({ role: 'shelter' as Role, id: s.shelterId })),
+          ...raw.volunteers.map((v) => ({ role: 'volunteer' as Role, id: v.volunteerId })),
+        ]
+      : [{ role: raw.actor.role, id: raw.actor.entityId }];
     const order = (l: Login) => `${ROLES.indexOf(l.role)}${l.id}`;
-    // A whole file replaces everyone: logins from an older demo would only be refused.
-    const others = admin || text.startsWith('{') ? [] : logins.filter((l) => !fresh.some((f) => f.id === l.id));
-    keep([...others, ...fresh].sort((a, b) => order(a).localeCompare(order(b))));
-    return fresh.map((l) => actorFrom(l.role, l.id, l.name, l.main, l.admin));
+    keep(
+      found
+        .map<Login>(({ role, id }) => ({ role, id, code, name: nameOf(raw, role, id), main: role === 'hub' && raw.hubs.some((h) => h.hubId === id && h.hubType === 'central'), ...(admin ? { admin } : {}) }))
+        .sort((x, y) => order(x).localeCompare(order(y))),
+    );
+    return people();
+  }
+
+  async function signIn(username: string, password: string) {
+    let code: string;
+    try {
+      ({ code } = await send<{ code: string }>(undefined, 'POST', '/login', { username, password }));
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) throw new Error('Wrong username or password.');
+      throw e instanceof ApiError ? e : new Error(NO_SERVER);
+    }
+    return enter(code, false, 'That sign-in didn’t work. Try again.');
+  }
+
+  async function signInAdmin(input: string) {
+    const code = input.trim();
+    if (!CODE.test(code)) throw new Error('That doesn’t look like the admin code. Copy the whole code, without quotes.');
+    return enter(code, true, 'That isn’t the admin code.');
   }
 
   return {
     mode: 'aws',
     auth: {
       signIn,
+      signInAdmin,
       signOut: () => {
         logins = [];
         store.removeItem(STORE);

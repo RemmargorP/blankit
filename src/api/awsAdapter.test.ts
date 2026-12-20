@@ -42,6 +42,21 @@ describe('AWS adapter', () => {
     expect(b.requests[0].status).toBe('MATCHING');
   });
 
+  it('shows one offer to every driver who tied, until one takes it', () => {
+    const both = { askedVolunteerIds: ['volunteer-a', 'volunteer-e'] };
+    const state = (b: ReturnType<typeof board>, id: string) => b.volunteers.find((v) => v.id === id)!.state;
+    const held = { status: 'awaiting_acceptance', jobStatus: 'pending', ...both };
+    const open = board({ requests: [request({ status: 'awaiting_acceptance' })], trips: [trip(held)] });
+    expect(open.offers).toHaveLength(1);
+    expect(open.offers[0]).toMatchObject({ askedIds: both.askedVolunteerIds });
+    expect([state(open, 'volunteer-a'), state(open, 'volunteer-e')]).toEqual(['offered', 'offered']);
+    const one = board({ requests: [request({ status: 'awaiting_acceptance' })], trips: [trip({ ...held, volunteerId: 'volunteer-e', declinedVolunteerIds: ['volunteer-a'] })] });
+    expect(one.offers[0]).toMatchObject({ volunteerId: 'volunteer-e', askedIds: ['volunteer-e'] });
+    expect(state(one, 'volunteer-a')).not.toBe('offered');
+    const taken = board({ requests: [request({ volunteerId: 'volunteer-e' })], trips: [trip({ volunteerId: 'volunteer-e', ...both })] });
+    expect([state(taken, 'volunteer-a') === 'on_trip', state(taken, 'volunteer-e')]).toEqual([false, 'on_trip']);
+  });
+
   it('blocks loading once the confirmation is older than 15 minutes', () => {
     const b = board({ requests: [request({ confirmedAt: sec - 16 * 60 })], trips: [trip()] });
     expect(b.requests[0].status).toBe('NEEDS_RECONFIRM');

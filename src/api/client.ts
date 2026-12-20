@@ -7,7 +7,7 @@ import type { Actor, AuditEntry, Board, CommandMeta, RequestDraft, SurplusOpport
  */
 export interface BlankitApi {
   readonly mode: 'mock' | 'aws';
-  /** Set when the backend needs a login code per person. */
+  /** Set when the backend needs people to sign in. */
   readonly auth?: BlankitAuth;
   listActors(): Promise<Actor[]>;
   getBoard(actor: Actor): Promise<Board>;
@@ -56,8 +56,10 @@ export interface BlankitApi {
 }
 
 export interface BlankitAuth {
-  /** One login code, or the contents of a demo codes file. Resolves to the people it signed in. */
-  signIn(input: string): Promise<Actor[]>;
+  /** Signs in one hub, shelter or driver. */
+  signIn(username: string, password: string): Promise<Actor[]>;
+  /** The admin code can act as anyone, so this resolves to everybody. */
+  signInAdmin(code: string): Promise<Actor[]>;
   signOut(): void;
 }
 

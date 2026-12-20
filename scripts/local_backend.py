@@ -33,7 +33,7 @@ os.environ.update(
 import boto3  # noqa: E402
 from moto import mock_aws  # noqa: E402
 
-from scripts import demo_admin, demo_login, seed_demo  # noqa: E402
+from scripts import demo_admin, demo_login, demo_passwords, seed_demo  # noqa: E402
 from src import activity, board, browser_auth, demo_reset, detours, dispatch, requests_api, trips, urgent  # noqa: E402
 
 ORIGINS = {"http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:5174"}
@@ -81,6 +81,7 @@ def create_data(codes):
     seed_demo.seed_demo(table, Handler.fixtures)
     demo_login.provision_demo_logins(table, codes)
     demo_admin.provision_admin(table, Handler.admin)
+    demo_passwords.provision(table, Handler.passwords)
 
 
 def sweep():
@@ -93,6 +94,7 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     codes = None
     admin = None
+    passwords = None
     fixtures = seed_demo.FIXTURES
 
     def log_message(self, *_args):
@@ -144,6 +146,9 @@ class Handler(BaseHTTPRequestHandler):
                     break
             else:
                 return self.reply(404, {"message": "Not Found"})
+            if key == "POST /login":  # The only route without the authorizer.
+                result = requests_api.handler({"routeKey": key, "body": body}, None)
+                return self.reply(result["statusCode"], result["body"])
             if not self.headers.get("Authorization"):
                 return self.reply(401, {"message": "Unauthorized"})
             headers = {"authorization": self.headers["Authorization"]}
@@ -178,6 +183,7 @@ def main():
     with mock_aws():
         Handler.codes = codes
         Handler.admin = demo_admin.admin_code(args.codes_file.with_name("local-admin-code.json"))
+        Handler.passwords = demo_passwords.create_or_load(args.codes_file.with_name("local-passwords.json"))
         create_data(codes)
 
         def schedule():
@@ -188,7 +194,7 @@ def main():
         threading.Thread(target=schedule, daemon=True).start()
         server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
         print(f"Blankit backend (local copy, {args.fixtures.name}) on http://localhost:{args.port}")
-        print(f"Login codes file: {args.codes_file}")
+        print(f"Passwords file: {args.codes_file.with_name('local-passwords.json')}")
         print(f"Admin code file: {args.codes_file.with_name('local-admin-code.json')}", flush=True)
         server.serve_forever()
 

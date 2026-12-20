@@ -11,7 +11,7 @@ import { AdminOverview } from './AdminOverview';
 const tone = { ok: 'frost', system: 'quiet', conflict: 'marigold', rejected: 'berry' } as const;
 const label = { ok: 'Done', system: 'Automatic', conflict: 'Conflict', rejected: 'Rejected' } as const;
 
-/** For the admin login and the main hub only. */
+/** For the admin login only. */
 export function AdminView({ page = 'overview' }: { page?: 'overview' | 'stock' | 'log' }) {
   const { board, actor } = useSession();
   // A hub login other than the main one never gets the whole network.

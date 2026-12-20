@@ -51,7 +51,7 @@ def handler(event, _context):
     digest = hashlib.sha256(code.encode("ascii")).hexdigest()
     table = boto3.resource("dynamodb").Table(os.environ["BLANKET_RUN_TABLE"])
     credential = trips.get_item(table, {"pk": f"LOGIN#{digest}", "sk": "METADATA"})
-    if not credential:
+    if not credential or credential.get("expiresAt", trips.now_epoch() + 1) <= trips.now_epoch():
         return {"isAuthorized": False}
     admin = credential.get("role") == "admin" and credential.get("entityId") == "admin"
     role, entity_id = credential.get("role"), credential.get("entityId")
@@ -105,7 +105,12 @@ def domain_record(table, key, field):
 
 
 def is_trip_actor(trip, role, entity_id):
-    return bool(trip and trip.get(ID_FIELDS[role]) == entity_id)
+    if not trip:
+        return False
+    if role == "volunteer" and "volunteerId" in trip:
+        # Drivers who tie are asked together, so each of them may see the offer.
+        return entity_id in trips.asked_volunteers(trip)
+    return trip.get(ID_FIELDS[role]) == entity_id
 
 
 def request_visible(request, role, entity_id, detour_trip=None):
@@ -116,6 +121,8 @@ def request_visible(request, role, entity_id, detour_trip=None):
     return (
         request.get("status") == "pending_dispatch"
         or request.get(ID_FIELDS[role]) == entity_id
+        or (role == "volunteer" and request.get("status") == "awaiting_acceptance"
+            and entity_id in request.get("askedVolunteerIds", []))
         or is_trip_actor(detour_trip, role, entity_id)
     )
 
@@ -267,6 +274,11 @@ def authorize_route(table, event, route, payload=None):
             return role, entity_id
         raise AccessDenied(404, "Detour offer not found")
 
+    if (
+        route in {"POST /trips/{tripId}/accept", "POST /trips/{tripId}/decline"}
+        and trip and role == "volunteer" and entity_id in trip.get("askedVolunteerIds", [])
+    ):
+        return role, entity_id  # A driver who answers second is told the job is gone.
     if route == "POST /trips/{tripId}/pickup" and assigned and role in {"hub", "volunteer"}:
         return role, entity_id
     if route == "POST /trips/{tripId}/hub-check-in" and assigned and role == "hub":

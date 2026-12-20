@@ -98,19 +98,28 @@ def put(table, item):
     return {"Put": {"TableName": table.name, "Item": item, "ConditionExpression": "attribute_not_exists(pk)"}}
 
 
-def offer_job(table, request, candidate, decisions, now):
+def tied_for_first(candidates):
+    """Everyone as close as the first driver, from the same hub, with as many trips today."""
+    same = ("hubId", "travelMinutes", "tripsToday")
+    return [item for item in candidates if all(item[key] == candidates[0][key] for key in same)]
+
+
+def offer_job(table, request, group, decisions, now):
+    """Offer one job. Drivers who tie are asked together, and the first to accept gets it."""
     trip_id = str(uuid4())
+    candidate, asked = group[0], [item["volunteerId"] for item in group]
     hub_id, volunteer_id = candidate["hubId"], candidate["volunteerId"]
     load = request["shortage"]
     trip = {
         "tripId": trip_id, "requestId": request["requestId"], "shelterId": request["shelterId"],
         "hubId": hub_id, "volunteerId": volunteer_id, "reservedQuantity": load,
         "status": "awaiting_acceptance", "jobStatus": "pending", "jobExpiresAt": now + JOB_SECONDS,
-        "travelMinutes": candidate["travelMinutes"], "version": 1,
+        "travelMinutes": candidate["travelMinutes"], "askedVolunteerIds": asked, "version": 1,
     }
     update = trips.versioned_update(table, trips.request_key(request["requestId"]), "request", request, {
         "tripId": trip_id, "hubId": hub_id, "volunteerId": volunteer_id, "status": "awaiting_acceptance",
-        "autoDispatch": True, "attemptedVolunteerIds": [*request.get("attemptedVolunteerIds", []), volunteer_id],
+        "autoDispatch": True, "attemptedVolunteerIds": [*request.get("attemptedVolunteerIds", []), *asked],
+        "askedVolunteerIds": asked,
         "dispatchDecisions": decisions, "nextDispatchAt": 0,
     })
     trips.transaction(table, [update, put(table, {**trips.trip_key(trip_id), "trip": trip}),
@@ -122,8 +131,8 @@ def offer_job(table, request, candidate, decisions, now):
             "ExpressionAttributeNames": {"#available": "available", "#reserved": "reserved"},
             "ExpressionAttributeValues": {":load": load},
         }},
-        {"Update": {
-            "TableName": table.name, "Key": trips.volunteer_key(volunteer_id),
+        *({"Update": {
+            "TableName": table.name, "Key": trips.volunteer_key(name),
             "UpdateExpression": "SET activeTripId = :trip, #availability = :busy",
             "ConditionExpression": (
                 "#availability = :free AND #capacity >= :load AND attribute_not_exists(activeTripId) "
@@ -133,7 +142,7 @@ def offer_job(table, request, candidate, decisions, now):
             "ExpressionAttributeNames": {"#availability": "availability", "#capacity": "capacity"},
             "ExpressionAttributeValues": {":trip": trip_id, ":busy": "busy", ":free": "available",
                                           ":load": load, ":now": now, ":on": True},
-        }},
+        }} for name in asked),
     ])
     return trip
 
@@ -153,16 +162,20 @@ def auto_dispatch(table, identifier, *, scheduled=False):
         return 200, {"requestId": identifier, "trip": None, "candidates": request.get("dispatchDecisions", [])}
     candidates, skipped = rank(table, request, now)
     decisions = candidates + skipped
-    for candidate in candidates:
-        chosen = [dict(entry, selected=entry["volunteerId"] == candidate["volunteerId"]) for entry in decisions]
+    tied = tied_for_first(candidates) if candidates else []
+    # If one of the tied drivers just became busy, go back to asking one at a time.
+    for group in [*([tied] if len(tied) > 1 else []), *([item] for item in candidates)]:
+        names = {item["volunteerId"] for item in group}
+        chosen = [dict(entry, selected=entry["volunteerId"] in names) for entry in decisions]
         try:
-            trip = offer_job(table, request, candidate, chosen, now)
+            trip = offer_job(table, request, group, chosen, now)
             return 201, {"requestId": identifier, "trip": trip, "candidates": chosen}
         except trips.TripConflict:
             current = trips.get_item(table, trips.request_key(identifier))["request"]
             if current["version"] != request["version"]:
                 return auto_dispatch(table, identifier, scheduled=scheduled)
-            candidate["reason"] = "reservation changed before assignment"
+            if len(group) == 1:
+                group[0]["reason"] = "reservation changed before assignment"
     # Keep a waiting request opted in. Start a new round after five minutes.
     update = trips.versioned_update(table, trips.request_key(identifier), "request", request, {
         "autoDispatch": True, "attemptedVolunteerIds": [], "dispatchDecisions": decisions,
@@ -172,7 +185,16 @@ def auto_dispatch(table, identifier, *, scheduled=False):
     return 200, {"requestId": identifier, "trip": None, "candidates": decisions}
 
 
-def decide(table, trip_id, decision=None):
+def settled(trip, requested, volunteer_id):
+    """Answer a driver whose job was already decided, possibly by another driver."""
+    if requested and volunteer_id in trip.get("declinedVolunteerIds", []):
+        return (200, trip) if requested == "declined" else (409, {"message": "You already declined this job"})
+    if trip.get("jobStatus") == "accepted" and volunteer_id not in {None, trip["volunteerId"]}:
+        return 409, {"message": "Another driver accepted this job first"}
+    return (200, trip) if requested == trip.get("jobStatus") else (409, {"message": "Job already resolved", "trip": trip})
+
+
+def decide(table, trip_id, decision=None, volunteer_id=None):
     item = trips.get_item(table, trips.trip_key(trip_id))
     if not item:
         return 404, {"message": "Trip not found"}
@@ -180,7 +202,11 @@ def decide(table, trip_id, decision=None):
     requested = {"accept": "accepted", "decline": "declined"}.get(decision)
     now = trips.now_epoch()
     if trip.get("jobStatus") != "pending":
-        return (200, trip) if requested == trip.get("jobStatus") else (409, {"message": "Job already resolved", "trip": trip})
+        return settled(trip, requested, volunteer_id)
+    asked = trips.asked_volunteers(trip)
+    me = volunteer_id or trip["volunteerId"]
+    if requested and me not in asked:
+        return settled(trip, requested, me)
     if now >= trip["jobExpiresAt"]:
         outcome = "expired"
     elif not requested:
@@ -192,12 +218,22 @@ def decide(table, trip_id, decision=None):
         raise trips.TripConflict("The request is no longer awaiting this volunteer")
     if outcome == "accepted" and not within_window(request, trip["travelMinutes"], now):
         outcome = "expired"
+    others = [name for name in asked if name != me]
+    still_asking = outcome == "declined" and bool(others)
     if outcome == "accepted":
         update = trips.versioned_update(table, trips.trip_key(trip_id), "trip", trip, {
-            "status": "reserved", "jobStatus": "accepted", "decidedAt": now,
+            "status": "reserved", "jobStatus": "accepted", "decidedAt": now, "volunteerId": me,
         })
-        writes = [update, {"Delete": {"TableName": table.name, "Key": trips.dispatch_expiry_key(trip)}}]
-        changes = {"status": "assigned"}
+        writes = [update, {"Delete": {"TableName": table.name, "Key": trips.dispatch_expiry_key(trip)}},
+                  *(trips.release_volunteer(table, trip_id, name) for name in others)]
+        changes = {"status": "assigned", "volunteerId": me}
+    elif still_asking:
+        # The offer stays open for the other drivers who were asked with this one.
+        update = trips.versioned_update(table, trips.trip_key(trip_id), "trip", trip, {
+            "volunteerId": others[0], "declinedVolunteerIds": [*trip.get("declinedVolunteerIds", []), me],
+        })
+        writes = [update, trips.release_volunteer(table, trip_id, me)]
+        changes = {"volunteerId": others[0], "askedVolunteerIds": others}
     else:
         writes = trips.cancel_reservation(table, trip, outcome)
         update = writes[0]
@@ -209,10 +245,10 @@ def decide(table, trip_id, decision=None):
     except trips.TripConflict:
         latest = trips.get_item(table, trips.trip_key(trip_id))["trip"]
         if latest.get("jobStatus") != "pending":
-            return (200, latest) if requested == latest["jobStatus"] else (409, {"message": "Job already resolved", "trip": latest})
+            return settled(latest, requested, volunteer_id)
         raise
     result = update["Update"]["ExpressionAttributeValues"][":updated"]
-    if outcome != "accepted":
+    if outcome != "accepted" and not still_asking:
         try:
             auto_dispatch(table, request["requestId"], scheduled=True)
         except trips.TripConflict:

@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from 'react-router';
+import { Navigate, Route, Routes, useLocation } from 'react-router';
 import { AppShell } from './components/AppShell';
 import { ActivityView } from './views/ActivityView';
 import { AdminView } from './views/AdminView';
@@ -10,10 +10,11 @@ import { VolunteerView } from './views/VolunteerView';
 
 export function App() {
   const { loginOpen } = useSession();
+  const admin = useLocation().pathname.startsWith('/admin');
   if (loginOpen) {
     return (
       <AppShell>
-        <LoginView />
+        <LoginView key={String(admin)} admin={admin} />
       </AppShell>
     );
   }

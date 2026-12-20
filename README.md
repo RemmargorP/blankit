@@ -2,7 +2,7 @@
 
 Blankit coordinates a volunteer-run winter blanket drive in Delhi. Shelters ask for blankets, hubs approve and hold the stock, and the best-placed driver is asked first. When plans change mid-trip, nobody is silently rerouted and every blanket stays accounted for.
 
-**Live app:** https://blankit.amplify.app (ask the team for a login code)
+**Live app:** https://blankit.amplify.app (ask the team for a login)
 
 Built for the AWS Winter Hacks hackathon.
 
@@ -51,7 +51,7 @@ npm run dev:mock
 | `npm run backend:local`, then `npm run dev:local` | The same Lambda code on your computer, with simulated DynamoDB. Needs [uv](https://docs.astral.sh/uv/) |
 | `npm run dev:mock` | None. Simpler rules inside the browser, on a Bhopal map |
 
-**Signing in:** each hub, shelter and driver has a private code, and one admin code can act as anyone. Ask the team for them. Never commit a code or put one in `.env.local`, because `VITE_` values end up in the public JavaScript.
+**Signing in:** each hub, shelter and driver has a username and password, and sees only their own page. The admin signs in at `/admin-login` with one admin code that can act as anyone. Ask the team for them. Never commit a code or put one in `.env.local`, because `VITE_` values end up in the public JavaScript.
 
 **Publishing the site:** run `npm run build`, then `aws amplifygen3 deploy --prebuilt dist -e production`. The API only answers addresses it knows, so a new site address has to be set as `HostedFrontendOrigin` when deploying the backend.
 

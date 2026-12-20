@@ -1,6 +1,6 @@
 import { clsx } from 'clsx';
 import { AnimatePresence, motion } from 'motion/react';
-import { CheckCircle2, ChevronDown, CircleAlert, Database, FlaskConical, Info, LogOut, RotateCcw, Swords, Timer, UserPlus, X } from 'lucide-react';
+import { CheckCircle2, ChevronDown, CircleAlert, Database, FlaskConical, Info, LogOut, RotateCcw, Swords, Timer, X } from 'lucide-react';
 import { Popover, Select } from 'radix-ui';
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router';
@@ -34,7 +34,7 @@ const NAV: Record<Role, { to: string; label: string }[]> = {
 };
 
 export function AppShell({ children }: { children: ReactNode }) {
-  const { actor, actors, setActor, switchRole, offline, board, loginOpen, closeLogin } = useSession();
+  const { actor, actors, setActor, switchRole, offline, board, loginOpen, canSwitch, signOut } = useSession();
   const nav = useNavigate();
   const loc = useLocation();
   const main = actors.find((a) => a.main);
@@ -44,12 +44,12 @@ export function AppShell({ children }: { children: ReactNode }) {
     // The address bar is already right when a tap changes both the person and the page; `loc` may lag behind.
     const path = window.location.pathname;
     if (path.startsWith('/admin') && actor.admin && !actor.main && main) return setActor(main.id);
-    const allowed = NAV[actor.role].some((n) => path.startsWith(n.to)) || (actor.main && path.startsWith('/admin'));
+    const allowed = NAV[actor.role].some((n) => path.startsWith(n.to)) || (canSwitch && actor.main && path.startsWith('/admin'));
     if (!allowed) nav(ROLE_HOME[actor.role], { replace: true });
-  }, [actor, loginOpen, loc.pathname, nav]);
+  }, [actor, canSwitch, loginOpen, loc.pathname, nav]);
 
   // The admin page reads the whole network, which is what the main hub sees.
-  const inAdmin = !!actor?.main && loc.pathname.startsWith('/admin');
+  const inAdmin = canSwitch && !!actor?.main && loc.pathname.startsWith('/admin');
   const role = inAdmin ? undefined : actor?.role;
   const tabs = inAdmin ? ADMIN_NAV : actor ? NAV[actor.role] : [];
   const sameRole = actors.filter((a) => a.role === role);
@@ -62,7 +62,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <span className="font-[family-name:var(--font-logo)] text-[30px] [font-size-adjust:none] leading-none font-extrabold tracking-[-0.03em]">Blankit</span>
           </a>
 
-          {actor && <div role="tablist" aria-label="View as" className="flex max-sm:order-1 rounded-[14px] bg-white/16 p-1 ring-1 ring-white/25">
+          {actor && canSwitch && <div role="tablist" aria-label="View as" className="flex max-sm:order-1 rounded-[14px] bg-white/16 p-1 ring-1 ring-white/25">
             {(Object.keys(ROLE_HOME) as Role[]).map((r) => (
               <button
                 key={r}
@@ -70,7 +70,6 @@ export function AppShell({ children }: { children: ReactNode }) {
                 aria-selected={role === r}
                 onClick={() => {
                   const known = actors.some((a) => a.role === r);
-                  if (known) closeLogin();
                   switchRole(r);
                   if (known) nav(ROLE_HOME[r]);
                 }}
@@ -107,7 +106,11 @@ export function AppShell({ children }: { children: ReactNode }) {
           {actor && !inAdmin && sameRole.length === 1 && <span className="max-sm:order-1 text-[14px] font-semibold text-white/85">{actor.name}</span>}
 
           <div className="ml-auto flex items-center gap-2.5">
-            {actor && <DemoMenu />}
+            {actor && (canSwitch ? <DemoMenu /> : (
+              <button onClick={signOut} className="inline-flex h-10 items-center gap-2 rounded-xl bg-white px-3.5 text-[14px] font-bold text-frost-800 shadow-sm hover:bg-frost-50">
+                <LogOut className="size-4" aria-hidden /> Sign out
+              </button>
+            ))}
           </div>
         </div>
 
@@ -138,7 +141,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 }
 
 function DemoMenu() {
-  const { actor, actors, board, run, refresh, notify, openLogin, closeLogin, signOut, setActor } = useSession();
+  const { actor, actors, board, run, refresh, notify, signOut, setActor } = useSession();
   const nav = useNavigate();
   const [asking, setAsking] = useState(false);
   const pending = board?.offers.filter((o) => o.status === 'PENDING') ?? [];
@@ -159,7 +162,6 @@ function DemoMenu() {
                 <button
                   className="inline-flex items-center gap-2 rounded-lg bg-frost-50 px-3 py-2 text-left text-[14px] font-semibold ring-1 ring-frost-200 hover:bg-frost-100"
                   onClick={() => {
-                    closeLogin();
                     if (actor?.id !== main.id) setActor(main.id);
                     nav('/admin');
                   }}
@@ -191,12 +193,9 @@ function DemoMenu() {
 
           {api.auth && (
             <div className="mt-4 flex flex-col gap-1.5">
-              <p className="text-[13.5px] text-muted">Signed in as {main?.admin ? 'admin' : actors.length === 1 ? actor?.name : `${actors.length} people`}.</p>
-              <Popover.Close asChild><button className="inline-flex items-center gap-2 rounded-lg bg-frost-50 px-3 py-2 text-left text-[14px] font-semibold ring-1 ring-frost-200 hover:bg-frost-100" onClick={openLogin}>
-                <UserPlus className="size-4" aria-hidden /> Add another person
-              </button></Popover.Close>
+              <p className="text-[13.5px] text-muted">Signed in as admin.</p>
               <Popover.Close asChild><button className="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-left text-[14px] font-semibold text-berry-700 hover:bg-berry-50" onClick={signOut}>
-                <LogOut className="size-4" aria-hidden /> Sign everyone out
+                <LogOut className="size-4" aria-hidden /> Sign out
               </button></Popover.Close>
             </div>
           )}

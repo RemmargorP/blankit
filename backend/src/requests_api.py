@@ -11,7 +11,7 @@ from functools import lru_cache
 from uuid import UUID, uuid4
 
 if __package__:
-    from . import activity, board, browser_auth, demo_reset, detours, dispatch, driving, supply, trips, urgent
+    from . import activity, board, browser_auth, demo_reset, detours, dispatch, driving, password_login, supply, trips, urgent
 else:
     import board
     import browser_auth
@@ -21,6 +21,7 @@ else:
     import activity
     import dispatch
     import driving
+    import password_login
     import supply
     import urgent
 
@@ -646,7 +647,7 @@ def handle_api_route(event, _context):
             return confirm_request(event)
         if route in {"POST /trips/{tripId}/accept", "POST /trips/{tripId}/decline"}:
             return response(*dispatch.decide(request_table(), request_id(event["pathParameters"]["tripId"], "tripId"),
-                                             route.rsplit("/", 1)[1]))
+                                             route.rsplit("/", 1)[1], browser_auth.principal(event)[1]))
         if route in {
             "GET /trips/{tripId}",
             "POST /trips/{tripId}/pickup",
@@ -770,6 +771,11 @@ READ_ONLY = {"GET /board", "GET /activity", "GET /surplus"}
 def handler(event, context):
     route = event.get("routeKey")
     scheduled = route is None and event.get("action") == "expireDetourOffers"
+    if route == "POST /login":
+        try:
+            return response(*password_login.sign_in(request_table(), read_body(event)))
+        except ValueError as error:
+            return response(400, {"message": str(error)})
     try:
         if not scheduled:
             browser_auth.principal(event)

@@ -112,6 +112,9 @@ export interface RawTrip {
   reservedQuantity: number;
   status: string;
   jobStatus?: string;
+  /** Drivers who tied and were asked together, and those of them who said no. */
+  askedVolunteerIds?: string[];
+  declinedVolunteerIds?: string[];
   jobExpiresAt?: number;
   decidedAt?: number;
   legStartedAt?: number;
@@ -264,6 +267,9 @@ function friendlyReason(d: RawDecision, volunteer: RawVolunteer | undefined): st
   return known[d.reason] ?? d.reason;
 }
 
+/** Who a held trip is waiting for. Once it is accepted, that is only its driver. */
+const askedFor = (t: RawTrip) => (t.status === 'awaiting_acceptance' && t.askedVolunteerIds ? t.askedVolunteerIds.filter((id) => !t.declinedVolunteerIds?.includes(id)) : [t.volunteerId]);
+
 /* ---------- Requests ---------- */
 
 const REQUEST_STATUS: Record<string, RequestStatus> = {
@@ -343,6 +349,7 @@ export function toBoard(response: RawBoard, actor: Actor): Board {
         buffer: 0,
         issuedAt: (t.jobExpiresAt! - AWS_CONFIG.jobOfferSeconds) * 1000,
         expiresAt: t.jobExpiresAt! * 1000,
+        askedIds: askedFor(t),
         ranking: ranking(current, t.shelterId),
         resolvedAt: ms(t.decidedAt),
       };
@@ -552,7 +559,7 @@ export function toBoard(response: RawBoard, actor: Actor): Board {
 
   /* Volunteers */
   const volunteers: Volunteer[] = raw.volunteers.map((v) => {
-    const mine = raw.trips.find((t) => t.volunteerId === v.volunteerId && ['awaiting_acceptance', 'reserved', 'out_for_delivery'].includes(t.status));
+    const mine = raw.trips.find((t) => askedFor(t).includes(v.volunteerId) && ['awaiting_acceptance', 'reserved', 'out_for_delivery'].includes(t.status));
     const resting = (v.cooldownUntil ?? 0) * 1000 > now;
     const onShift = v.onShift ?? v.availability !== 'unavailable';
     const offered = mine?.status === 'awaiting_acceptance';

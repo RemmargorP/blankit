@@ -210,6 +210,18 @@ python3 -m scripts.verify_release --account YOUR_DEV_ACCOUNT_ID --codes-file "$H
 The release check seeds the 22 Delhi demo records, provisions hashed login records, creates isolated synthetic test data and verifies browser authorization, the board, CORS, the normal trip, detour acceptance and scheduled expiry. It takes several minutes. Share the API base URL and relevant demo login codes privately with the frontend developer.
 
 
+## Username and password sign-in
+
+`POST /login` with `{"username", "password"}` needs no bearer code. It returns `{"code", "expiresAt"}`, and that code works like a login code for seven days. A wrong pair gets 401. Usernames come from the demo names (`asha`, `shelter-a`, `kamla-nagar`). DynamoDB stores salted scrypt hashes under `USER#<username>`, and a demo reset keeps them.
+
+Create the passwords in a private file outside the repository, then store their hashes:
+
+```sh
+python -m scripts.demo_passwords --passwords-file /private/path/blankit-passwords.json --account YOUR_DEV_ACCOUNT_ID
+```
+
+The admin does not have a password. The admin code below is used instead.
+
 ## Demo reset and administrator login
 
 One application admin code can act as any of the 22 existing demo identities. Send it as a bearer code and optionally include `X-Act-As: role/entityId` (for example `volunteer/volunteer-a`, `shelter/shelter-a`, or `hub/hub-b`). Without that header the admin acts as Kamla Nagar. `GET /board` returns `actor.admin: true` for admin sessions. All ordinary role permissions continue to apply to the selected identity; ordinary codes ignore the X-Act-As header.

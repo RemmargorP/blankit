@@ -21,7 +21,7 @@ export interface Actor {
   volunteerId?: string;
   /** Set for hub actors on the AWS backend, which has several hubs. */
   hubId?: string;
-  /** The main hub, which may open the admin page. */
+  /** The main hub. The admin page reads the network as this hub. */
   main?: boolean;
   /** Signed in with the admin code, which can act as anyone. */
   admin?: boolean;
@@ -206,7 +206,7 @@ export interface CandidateReason {
   reason: string;
 }
 
-/** A job offer to one volunteer: inventory and the volunteer slot are on a short hold. */
+/** A job offer: inventory and the volunteer slot are on a short hold. Drivers who tie are asked together. */
 export interface JobOffer {
   id: string;
   kind: 'job';
@@ -220,6 +220,8 @@ export interface JobOffer {
   buffer: number;
   issuedAt: number;
   expiresAt: number;
+  /** Everyone still being asked. The first to accept gets the job. */
+  askedIds?: string[];
   ranking: CandidateReason[];
   resolvedAt?: number;
   resolution?: string;

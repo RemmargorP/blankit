@@ -91,6 +91,25 @@ def dispatch_expiry_key(trip):
     return {"pk": DISPATCH_EXPIRY, "sk": f"{int(trip['jobExpiresAt']):012d}#{trip['tripId']}"}
 
 
+def asked_volunteers(trip):
+    """The drivers this trip is holding: everyone still being asked, or the one who took it."""
+    if trip.get("status") != "awaiting_acceptance":
+        return [trip["volunteerId"]]
+    declined = trip.get("declinedVolunteerIds", [])
+    return [name for name in trip.get("askedVolunteerIds", [trip["volunteerId"]]) if name not in declined]
+
+
+def release_volunteer(table, trip_id, volunteer_id):
+    return {"Update": {
+        "TableName": table.name,
+        "Key": volunteer_key(volunteer_id),
+        "UpdateExpression": "SET #availability = :available REMOVE activeTripId",
+        "ConditionExpression": "activeTripId = :trip AND #availability = :busy",
+        "ExpressionAttributeNames": {"#availability": "availability"},
+        "ExpressionAttributeValues": {":trip": trip_id, ":available": "available", ":busy": "busy"},
+    }}
+
+
 def cancel_reservation(table, trip, status="cancelled"):
     """Prepare all writes that release a trip before any pickup."""
     if trip["status"] not in {"reserved", "awaiting_acceptance"}:
@@ -103,16 +122,8 @@ def cancel_reservation(table, trip, status="cancelled"):
         "ExpressionAttributeNames": {"#available": "available", "#reserved": "reserved"},
         "ExpressionAttributeValues": {":reserved": trip["reservedQuantity"]},
     }}
-    release = {"Update": {
-        "TableName": table.name,
-        "Key": volunteer_key(trip["volunteerId"]),
-        "UpdateExpression": "SET #availability = :available REMOVE activeTripId",
-        "ConditionExpression": "activeTripId = :trip AND #availability = :busy",
-        "ExpressionAttributeNames": {"#availability": "availability"},
-        "ExpressionAttributeValues": {":trip": trip["tripId"], ":available": "available", ":busy": "busy"},
-    }}
     changes = {"status": status}
-    writes = [stock, release]
+    writes = [stock, *(release_volunteer(table, trip["tripId"], name) for name in asked_volunteers(trip))]
     if trip["status"] == "awaiting_acceptance":
         changes.update(jobStatus=status, decidedAt=now_epoch())
         writes.append({"Delete": {"TableName": table.name, "Key": dispatch_expiry_key(trip)}})

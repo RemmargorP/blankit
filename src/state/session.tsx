@@ -19,9 +19,10 @@ interface Session {
   switchRole: (role: Role) => void;
   /** True while the sign-in screen should be shown (AWS backend only). */
   loginOpen: boolean;
-  openLogin: () => void;
-  closeLogin: () => void;
-  signIn: (input: string) => Promise<Actor[]>;
+  /** Everyone but the admin sees only their own page. The mock has no sign-in, so it is open. */
+  canSwitch: boolean;
+  signIn: (username: string, password: string) => Promise<void>;
+  signInAdmin: (code: string) => Promise<void>;
   signOut: () => void;
   board: Board | null;
   surplus: SurplusOpportunity[];
@@ -54,7 +55,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [urgent, setUrgent] = useState<UrgentCall[]>([]);
   const [loading, setLoading] = useState(true);
   const [ready, setReady] = useState(false);
-  const [adding, setAdding] = useState(false);
   const [offline, setOffline] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [notices, setNotices] = useState<Notice[]>([]);
@@ -94,7 +94,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     } catch (e) {
       if (current.current?.id !== actor.id) return;
       const refused = e instanceof ApiError && (e.status === 401 || e.status === 403);
-      setOffline(refused ? `the login code for ${actor.name} is no longer accepted` : e instanceof ApiError ? e.message : 'no connection');
+      setOffline(refused ? 'your sign-in has ended. Sign out and sign in again' : e instanceof ApiError ? e.message : 'no connection');
     } finally {
       setLoading(false);
     }
@@ -140,7 +140,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const remembered = localStorage.getItem(`${ACTOR_KEY}.${role}`);
       const next = actors.find((a) => a.id === remembered) ?? actors.find((a) => a.role === role);
       if (next) setActor(next.id);
-      else if (api.auth) setAdding(true);
     },
     [actor, actors, setActor],
   );
@@ -183,22 +182,27 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   const signIn = useCallback(
-    async (input: string) => {
-      const added = await api.auth!.signIn(input);
-      setActors(await api.listActors());
-      // One code means "be this person", the admin starts at the main hub, and a whole file keeps whoever was active.
-      const start = added.length === 1 ? added[0] : added.find((a) => a.admin && a.main);
-      if (start) setActor(start.id);
-      setAdding(false);
+    async (username: string, password: string) => {
+      const [me] = await api.auth!.signIn(username, password);
+      setActors([me]);
+      setActor(me.id);
       setOffline(null);
-      return added;
+    },
+    [setActor],
+  );
+  const signInAdmin = useCallback(
+    async (code: string) => {
+      const everyone = await api.auth!.signInAdmin(code);
+      setActors(everyone);
+      // The admin starts at the main hub.
+      setActor((everyone.find((a) => a.main) ?? everyone[0]).id);
+      setOffline(null);
     },
     [setActor],
   );
   const signOut = useCallback(() => {
     api.auth?.signOut();
     setActors([]);
-    setAdding(false);
     setOffline(null);
   }, []);
 
@@ -209,10 +213,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     actor,
     setActor,
     switchRole,
-    loginOpen: !!api.auth && ready && (adding || actors.length === 0),
-    openLogin: () => setAdding(true),
-    closeLogin: () => setAdding(false),
+    loginOpen: !!api.auth && ready && actors.length === 0,
+    canSwitch: !api.auth || !!actor?.admin,
     signIn,
+    signInAdmin,
     signOut,
     board,
     surplus,

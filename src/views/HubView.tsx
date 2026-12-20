@@ -163,7 +163,7 @@ function OpenRequest({ r, board, own, hubId }: { r: BlanketRequest; board: Board
   const trip = tripFor(board, r);
   const who = board.volunteers.find((v) => v.id === trip?.volunteerId);
   const offer = board.offers.find((o): o is JobOffer => o.kind === 'job' && o.status === 'PENDING' && o.requestId === r.id);
-  const asked = board.volunteers.find((v) => v.id === offer?.volunteerId);
+  const asked = (offer?.askedIds ?? [offer?.volunteerId]).map((id) => board.volunteers.find((v) => v.id === id)?.name).join(' or ');
   const shelter = board.shelters.find((s) => s.id === r.shelterId)?.name;
   const free = board.network?.find((h) => h.hubId === hubId)?.free ?? board.inventory.free;
   const eta = trip && arrival(board, trip);
@@ -190,7 +190,7 @@ function OpenRequest({ r, board, own, hubId }: { r: BlanketRequest; board: Board
 
       {offer && (
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[15px]">
-          Waiting for <b>{asked?.name}</b> to accept <Deadline until={offer.expiresAt} label="left" />
+          Waiting for <b>{asked}</b> to accept <Deadline until={offer.expiresAt} label="left" />
         </p>
       )}
       {r.needsDispatch && <Approve r={r} />}

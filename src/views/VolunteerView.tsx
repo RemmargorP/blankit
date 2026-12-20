@@ -104,6 +104,7 @@ function JobOfferCard({ offer: o, board }: { offer: JobOffer; board: Board }) {
   const { run, pending, actor } = useSession();
   const shelter = board.shelters.find((s) => s.id === o.shelterId)!;
   const mine = o.ranking.find((c) => c.volunteerId === actor?.volunteerId);
+  const others = (o.askedIds ?? []).filter((id) => id !== actor?.volunteerId).map((id) => board.volunteers.find((v) => v.id === id)?.name ?? id);
   return (
     <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}>
       <Panel className="outline-2 outline-offset-0 outline-dashed outline-marigold-400">
@@ -115,6 +116,7 @@ function JobOfferCard({ offer: o, board }: { offer: JobOffer; board: Board }) {
             <p className="mt-1 flex items-center gap-1.5 text-[14.5px] font-semibold text-marigold-700">
               <Clock3 className="size-4" aria-hidden /> Accept before the timer runs out
             </p>
+            {others.length > 0 && <p className="mt-1 text-[14.5px] text-muted">{others.join(' and ')} got this too. The first to accept gets the job.</p>}
             {o.buffer > 0 && <p className="mt-1 text-[14.5px] text-muted">Plus {o.buffer} spare in case they need a few more. Spares are not promised to anyone.</p>}
           </div>
           <Countdown until={o.expiresAt} total={board.config.jobOfferSeconds * 1000} />
@@ -137,7 +139,7 @@ function JobOfferCard({ offer: o, board }: { offer: JobOffer; board: Board }) {
           <Button size="lg" icon={Check} busy={pending === 'accept'} onClick={() => run('accept', (a, key) => api.respond(a, o.id, 'accept', { idempotencyKey: key, expectedVersion: o.version }), { success: 'Accepted. Head to the hub.', intent: `accept:${o.id}` })}>
             Accept
           </Button>
-          <Button size="lg" variant="secondary" icon={X} busy={pending === 'decline'} onClick={() => run('decline', (a, key) => api.respond(a, o.id, 'decline', { idempotencyKey: key, expectedVersion: o.version }), { success: 'Declined. It goes to the next volunteer.', intent: `decline:${o.id}` })}>
+          <Button size="lg" variant="secondary" icon={X} busy={pending === 'decline'} onClick={() => run('decline', (a, key) => api.respond(a, o.id, 'decline', { idempotencyKey: key, expectedVersion: o.version }), { success: others.length ? `Declined. ${others.join(' and ')} can still take it.` : 'Declined. It goes to the next volunteer.', intent: `decline:${o.id}` })}>
             Decline
           </Button>
         </div>

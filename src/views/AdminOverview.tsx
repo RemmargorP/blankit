@@ -2,7 +2,7 @@ import { clsx } from 'clsx';
 import { ArrowRight, HandHeart, Inbox, ListChecks, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router';
-import { api, type Actor, type BlanketRequest, type Board, type CandidateReason, type StockAsk } from '../api';
+import { api, type Actor, type BlanketRequest, type Board, type CandidateReason, type Offer, type StockAsk } from '../api';
 import { Deadline, RequestTag } from '../components/bits';
 import { OverviewMap } from '../components/OverviewMap';
 import { Button, Empty, Panel, StatusDot, Stitch, Tag } from '../components/ui';
@@ -140,6 +140,7 @@ function Next({ board, className }: { board: Board; className?: string }) {
   const person = (id?: string) => actors.find((a) => a.id === id);
   const place = (id: string) => board.places.find((p) => p.id === id)?.name ?? id;
   const driver = (id: string) => board.volunteers.find((v) => v.id === id)?.name ?? id;
+  const tied = (o: Offer) => (o.kind === 'job' && o.askedIds) || [o.volunteerId];
   const nearest = (id: string) => {
     const here = board.places.find((p) => p.id === id)!;
     const far = (p: { x: number; y: number }) => Math.hypot(p.x - here.x, p.y - here.y);
@@ -150,11 +151,11 @@ function Next({ board, className }: { board: Board; className?: string }) {
     nav(HOME[a.role]);
   };
 
-  const steps: { id: string; text: string; who?: Actor; until?: number; approve?: BlanketRequest; ask?: StockAsk }[] = [
+  const steps: { id: string; text: string; who?: Actor; also?: Actor[]; until?: number; approve?: BlanketRequest; ask?: StockAsk }[] = [
     ...board.asks.map((a) => ({ id: a.id, text: `${place(a.hubId)} is low and asked for ${blankets(a.quantity)}.`, who: person(a.hubId), ask: board.shelves.find((h) => h.hubId === a.hubId)?.main ? undefined : a })),
     ...board.requests.filter((r) => r.needsDispatch).map((r) => ({ id: r.id, text: `${place(r.shelterId)} needs ${blankets(r.quantity)}.`, approve: r, who: person(board.shelters.find((s) => s.id === r.shelterId)?.hubId) })),
     ...board.requests.filter((r) => r.status === 'NEEDS_RECONFIRM').map((r) => ({ id: r.id, text: `${place(r.shelterId)} has to confirm again.`, who: person(r.shelterId) })),
-    ...board.offers.filter((o) => o.status === 'PENDING').map((o) => ({ id: o.id, text: o.kind === 'job' ? `${driver(o.volunteerId)} is asked to take ${o.quantity} to ${place(o.shelterId)}.` : `${driver(o.volunteerId)} is asked to drop ${o.quantity} spare at ${place(o.shelterId)}.`, until: o.expiresAt, who: person(o.volunteerId) })),
+    ...board.offers.filter((o) => o.status === 'PENDING').map((o) => ({ id: o.id, text: o.kind === 'job' ? (tied(o).length > 1 ? `${tied(o).map(driver).join(' and ')} are equally close, so they are asked together to take ${o.quantity} to ${place(o.shelterId)}. The first to accept gets it.` : `${driver(o.volunteerId)} is asked to take ${o.quantity} to ${place(o.shelterId)}.`) : `${driver(o.volunteerId)} is asked to drop ${o.quantity} spare at ${place(o.shelterId)}.`, until: o.expiresAt, who: person(o.volunteerId), also: tied(o).slice(1).flatMap((id) => person(id) ?? []) })),
     ...board.requests
       .filter((r) => r.urgent && r.quantity > r.delivered + r.committed)
       .map((r) => ({ id: `urgent:${r.id}`, text: `Urgent: ${place(r.shelterId)} needs ${r.quantity - r.delivered - r.committed} more. A nearby shelter can help.`, who: person(nearest(r.shelterId)) })),
@@ -196,6 +197,11 @@ function Next({ board, className }: { board: Board; className?: string }) {
                     Open {s.who.name}
                   </Button>
                 )}
+                {s.also?.map((a) => (
+                  <Button key={a.id} size="sm" variant="secondary" onClick={() => go(a)}>
+                    Open {a.name}
+                  </Button>
+                ))}
                 {s.until && <Deadline until={s.until} label="left" />}
               </div>
             </li>
@@ -212,7 +218,7 @@ function Ranking({ list }: { list: CandidateReason[] }) {
   const skipped = list.filter((c) => !c.eligible);
   return (
     <>
-      <p className="mb-3 text-[14px] text-muted">Shortest travel time, then fewest trips today, then who carries the most.</p>
+      <p className="mb-3 text-[14px] text-muted">Shortest travel time, then fewest trips today, then who carries the most. Drivers with the same time and trips are asked together.</p>
       <ol className="flex flex-col gap-3">
         {ranked.map((c) => (
           <li key={c.volunteerId} className="flex items-start gap-3">

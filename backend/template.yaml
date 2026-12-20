@@ -141,6 +141,14 @@ Resources:
                     - SHELTER#*
                     - VOLUNTEER#*
       Events:
+        Login:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /login
+            Auth:
+              Authorizer: NONE
         DemoReset:
           Type: HttpApi
           Properties:
