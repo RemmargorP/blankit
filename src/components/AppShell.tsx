@@ -114,13 +114,13 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </div>
 
-        <nav aria-label="Sections" className="mx-auto flex max-w-[1480px] gap-1 overflow-x-auto px-4 sm:px-7">
+        <nav aria-label="Sections" className="mx-auto flex max-w-[1480px] gap-0.5 overflow-x-auto px-3 sm:gap-1 sm:px-7">
           {(loginOpen ? [] : tabs).map((n) => (
             <NavLink
               key={n.to}
               to={n.to}
               end={n.to === '/admin'}
-              className={({ isActive }) => clsx('relative whitespace-nowrap rounded-t-xl px-4 pt-2.5 pb-3 text-[15px] font-semibold transition-colors', isActive ? 'bg-snow text-frost-800' : 'text-white/85 hover:text-white')}
+              className={({ isActive }) => clsx('relative whitespace-nowrap rounded-t-xl px-3 pt-2.5 pb-3 sm:px-4 text-[15px] font-semibold transition-colors', isActive ? 'bg-snow text-frost-800' : 'text-white/85 hover:text-white')}
             >
               {n.label}
             </NavLink>

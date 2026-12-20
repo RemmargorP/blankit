@@ -50,6 +50,13 @@
 }
 
 @layer base {
+  /* The page never scrolls sideways. Something a few pixels too wide (larger phone text,
+     a sliding animation) is cut off instead of letting the whole screen slide left and right.
+     clip, unlike hidden, keeps the sticky map working. */
+  html,
+  body {
+    overflow-x: clip;
+  }
   html {
     color-scheme: light;
     -webkit-text-size-adjust: 100%;
@@ -62,6 +69,8 @@
     font-size-adjust: 0.49;
     font-size: 15px;
     line-height: 1.5;
+    /* A long name breaks onto the next line rather than pushing the page wider. */
+    overflow-wrap: break-word;
     -webkit-font-smoothing: antialiased;
   }
   h1, h2, h3, .font-display {
