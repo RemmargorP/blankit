@@ -15,13 +15,13 @@ from moto import mock_aws
 from functools import partial
 from pathlib import Path
 from scripts.seed_demo import seed_demo as seed_catalog
-seed_demo = partial(seed_catalog, fixture_path=Path(__file__).with_name("legacy_fixtures.json"))
+seed_demo = partial(seed_catalog, fixture_path=Path(__file__).with_name("dispatch_test_fixtures.json"))
 from src import browser_auth, requests_api
 
 
 class BrowserApiCase(unittest.TestCase):
     seed = staticmethod(seed_demo)
-    actor_count = 25
+    actor_count = 22
 
     def setUp(self):
         mock = mock_aws()
@@ -160,7 +160,7 @@ class BrowserApiIntegrationTests(BrowserApiCase):
         self.assertEqual({item["requestId"] for item in driver_board["requests"]}, {source_id, target_id})
         self.assertEqual([item["tripId"] for item in driver_board["trips"]], [trip_id])
         self.assertEqual([item["offerId"] for item in driver_board["offers"]], [offer_id])
-        self.assertEqual(tuple(len(driver_board[field]) for field in ("hubs", "shelters", "volunteers")), (7, 12, 6))
+        self.assertEqual(tuple(len(driver_board[field]) for field in ("hubs", "shelters", "volunteers")), (4, 8, 10))
         self.assertEqual(driver_board["offers"][0]["status"], "pending")
         for code in self.codes.values():
             self.assertNotIn(code, json.dumps(driver_board))
@@ -205,7 +205,7 @@ class BrowserApiIntegrationTests(BrowserApiCase):
         self.call("POST /requests", "shelter-a", 201, payload)
         result = self.call("POST /requests/{requestId}/auto-dispatch", "shelter-a", 201, requestId=identifier)
         first = result["trip"]
-        self.assertEqual(len(result["candidates"]), 6)
+        self.assertEqual(len(result["candidates"]), 10)
         self.assertEqual(first["status"], "awaiting_acceptance")
         self.assertEqual(sum(item.get("selected", False) for item in result["candidates"]), 1)
         self.move("pickup", first["hubId"], first["tripId"], 10, expected=409)
