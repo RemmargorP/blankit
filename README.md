@@ -2,6 +2,8 @@
 
 Blankit coordinates a volunteer-run winter blanket drive in Delhi. Shelters ask for blankets, hubs approve and hold the stock, and the best-placed driver is asked first. When plans change mid-trip, nobody is silently rerouted and every blanket stays accounted for.
 
+**Live app:** https://blankit.amplify.app (ask the team for a login code)
+
 Built for the AWS Winter Hacks hackathon.
 
 ## What it does
@@ -25,6 +27,7 @@ React app  ──HTTPS──▶  API Gateway  ──▶  Lambda (Python)  ──
 
 | AWS service | Used for |
 |---|---|
+| Amplify Hosting | The website |
 | API Gateway (HTTP API) | Every action in the app |
 | Lambda | The rules, and the login check on each call |
 | DynamoDB | Requests, trips, stock and the activity log. Each blanket movement is one transaction, so two people can't move the same blanket |
@@ -49,6 +52,8 @@ npm run dev:mock
 | `npm run dev:mock` | None. Simpler rules inside the browser, on a Bhopal map |
 
 **Signing in:** each hub, shelter and driver has a private code, and one admin code can act as anyone. Ask the team for them. Never commit a code or put one in `.env.local`, because `VITE_` values end up in the public JavaScript.
+
+**Publishing the site:** run `npm run build`, then `aws amplifygen3 deploy --prebuilt dist -e production`. The API only answers addresses it knows, so a new site address has to be set as `HostedFrontendOrigin` when deploying the backend.
 
 **Android:** `android/build.sh` builds `Blankit.apk` with the Android SDK and a JDK. No Gradle is needed.
 

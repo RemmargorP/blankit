@@ -1,6 +1,6 @@
 # Blankit demo guide
 
-Sign in with the admin code, then press **Demo → Reset demo**. This clears the demo for everyone using it.
+Open https://blankit.amplify.app and sign in with the admin code, then press **Demo → Reset demo**. This clears the demo for everyone using it.
 
 **Admin → Overview → What's next** always says who has to act now and opens that person's page. You can also use the Shelter, Volunteer and Hub tabs.
 
