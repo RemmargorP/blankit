@@ -19,3 +19,11 @@ The demo has **4 hubs, 8 shelters and 10 volunteers**. Kamla Nagar is the centra
 - Central hub inventory receipts and transfers, and simulated volunteer positions.
 
 AWS uses API Gateway, Lambda, DynamoDB and EventBridge in Sydney (ap-southeast-2). The live API endpoint is https://kyjrug50ne.execute-api.ap-southeast-2.amazonaws.com. The app uses private actor login codes at runtime. Contact the team privately for the current codes. Run the backend tests from the backend directory with `python -m unittest discover -s tests -q`.
+
+## Verified backend release
+
+The Sydney CloudFormation stack is blanket-run-dev and the active table is blanket-run-dev-delhi. The release exposes 22 authorized HTTP API routes and 22 live demo actor logins. The 4/8/10 catalog, Lambda source, scheduled expiry rule, and browser CORS have been verified against AWS.
+
+The local backend regression suite has 41 passing cases, covering role-based access, request lifecycle, automatically ranked dispatch, concurrent retries, detours, inventory conservation, and Delhi central stock and geographic markers. Request the current private login handoff from the team for live access.
+
+Use main or Blankit-Backend-update2 for this release. Blankit-Backend-update1 is the historical first backend delivery.

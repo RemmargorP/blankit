@@ -2,3 +2,5 @@
 __pycache__/
 .venv/
 demo-login-codes*.json
+blanket_demo_login_provide_code.json
+blankit-demo-login-codes.private.json
