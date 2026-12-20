@@ -1,5 +1,4 @@
 @import '@fontsource-variable/bricolage-grotesque/standard.css';
-@import '@fontsource-variable/shantell-sans/full.css';
 @import 'tailwindcss';
 
 /*
@@ -8,8 +7,9 @@
  * Marigold thread = waiting on a person or a clock. Pine = delivered. Berry = conflict.
  */
 @theme {
-  --font-display: 'Bricolage Grotesque Variable', ui-sans-serif, system-ui, sans-serif;
-  --font-ui: 'Shantell Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-logo: 'Bricolage Grotesque Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-ui: Verdana, 'DejaVu Sans', Geneva, ui-sans-serif, sans-serif;
+  --font-display: var(--font-ui);
   --font-sans: var(--font-ui);
 
   --color-snow: #f5fafe;
@@ -58,16 +58,15 @@
     background: var(--color-snow);
     color: var(--color-ink);
     font-family: var(--font-ui);
-    /* Straight, plain marker voice: no bounce, low informality. */
-    font-variation-settings: 'BNCE' 0, 'INFM' 25, 'SPAC' 0;
+    /* Verdana draws large for its size; this brings it back in line with the layout. */
+    font-size-adjust: 0.49;
     font-size: 15px;
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
   }
   h1, h2, h3, .font-display {
     font-family: var(--font-display);
-    font-variation-settings: normal;
-    letter-spacing: -0.015em;
+    letter-spacing: -0.02em;
     text-wrap: balance;
   }
   ::selection {
@@ -102,7 +101,6 @@
 @utility num {
   font-family: var(--font-display);
   font-variant-numeric: tabular-nums lining-nums;
-  font-variation-settings: normal;
   letter-spacing: -0.01em;
 }
 
@@ -134,12 +132,66 @@
   }
 }
 
-/* The one ambient motion: thread drawn along active routes. */
-@keyframes stitch-pull {
-  to {
-    stroke-dashoffset: -32;
-  }
+/* Markers on the volunteer's street map. */
+.route-pin {
+  position: absolute;
+  width: 20px;
+  height: 20px;
+  transform: translate(-50%, -50%);
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: var(--color-frost-700);
+  box-shadow: 0 1px 5px rgb(18 58 99 / 0.45);
 }
-.stitch-run {
-  animation: stitch-pull 1.6s linear infinite;
+.route-pin-hub {
+  border-radius: 6px;
+}
+.route-pin-shelter {
+  background: var(--color-marigold-400);
+}
+.route-pin-you {
+  background: var(--color-pine-500);
+}
+.route-pin-driver {
+  width: 16px;
+  height: 16px;
+  border-width: 2px;
+  cursor: pointer;
+}
+.route-pin-driver.is-online {
+  background: var(--color-pine-500);
+}
+.route-pin-driver.is-driving {
+  background: var(--color-frost-500);
+}
+.route-pin-driver.is-offline {
+  background: var(--color-berry-500);
+}
+.route-pin-driver.is-chosen {
+  width: 22px;
+  height: 22px;
+  box-shadow: 0 0 0 3px var(--color-frost-700);
+}
+.map-tip.leaflet-tooltip {
+  padding: 2px 7px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--color-ink);
+  font: 700 12px/1.3 var(--font-ui);
+  box-shadow: 0 1px 4px rgb(18 58 99 / 0.3);
+}
+.map-tip.leaflet-tooltip::before {
+  display: none;
+}
+.route-pin-label {
+  position: absolute;
+  top: 13px;
+  transform: translateX(-50%);
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #fff;
+  color: var(--color-ink);
+  font: 700 12px/1.3 var(--font-ui);
+  white-space: nowrap;
+  box-shadow: 0 1px 4px rgb(18 58 99 / 0.3);
 }

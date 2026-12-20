@@ -1,12 +1,13 @@
 /**
- * Blankit API contract (front-end view).
+ * Blankit view model: what the screens read.
  *
- * This file is the shared contract with the AWS backend (API Gateway HTTP API →
- * Lambda → DynamoDB). The mock engine in src/mock implements the same contract
- * in memory so every flow can be built and demoed before the stack is deployed.
- * Times are epoch milliseconds from the SERVER clock; the client never decides
- * expiry, it only displays countdowns.
+ * Two sources fill it. src/api/awsAdapter.ts translates the AWS backend's
+ * responses into these types, and the mock engine in src/mock produces them in
+ * memory. Times are epoch milliseconds from the SERVER clock; the client never
+ * decides expiry, it only displays countdowns.
  */
+
+import type { Region } from '../map/regions';
 
 export type Role = 'shelter' | 'volunteer' | 'hub';
 
@@ -18,6 +19,12 @@ export interface Actor {
   shelterId?: string;
   /** Set for volunteer actors. */
   volunteerId?: string;
+  /** Set for hub actors on the AWS backend, which has several hubs. */
+  hubId?: string;
+  /** The main hub, which may open the admin page. */
+  main?: boolean;
+  /** Signed in with the admin code, which can act as anyone. */
+  admin?: boolean;
 }
 
 export interface Point {
@@ -37,6 +44,8 @@ export interface Shelter {
   name: string;
   area: string;
   placeId: string;
+  /** Place id of the hub that serves this shelter. */
+  hubId: string;
   verified: true;
 }
 
@@ -88,6 +97,16 @@ export interface BlanketRequest {
   originOfferId?: string;
   createdAt: number;
   updatedAt: number;
+  /** Latest dispatch ranking for this request, also when nobody was eligible. */
+  ranking?: CandidateReason[];
+  /** Saved, but automatic dispatch has not been started (AWS only). */
+  needsDispatch?: boolean;
+  /** More is needed than is on the way, so nearby shelters are asked to share. */
+  urgent?: boolean;
+  /** Sent to restock a shelter that gave its own blankets to this one. */
+  restockFor?: string;
+  /** The backend refuses edits to this request in its current state. */
+  locked?: boolean;
 }
 
 export type VolunteerState = 'available' | 'offered' | 'on_trip' | 'cooldown' | 'off_shift';
@@ -107,7 +126,8 @@ export interface Volunteer {
   onShift: boolean;
 }
 
-export type StopKind = 'pickup' | 'drop' | 'return';
+/** 'collect' is a nearby shelter handing over some of its own blankets. */
+export type StopKind = 'pickup' | 'collect' | 'drop' | 'return';
 export type StopStatus = 'pending' | 'done' | 'skipped';
 
 export interface TripStop {
@@ -122,6 +142,8 @@ export interface TripStop {
   actual?: number;
   status: StopStatus;
   addedByDetour?: boolean;
+  /** For 'collect' stops. */
+  helpId?: string;
 }
 
 export type TripStatus =
@@ -134,6 +156,10 @@ export type TripStatus =
 export interface Trip {
   id: string;
   volunteerId: string;
+  /** Place id of the hub this trip loads from and returns to. */
+  hubId: string;
+  /** Minutes left on the current leg, when the server simulates movement itself. */
+  etaMinutes?: number;
   status: TripStatus;
   version: number;
   routeRevision: number;
@@ -189,6 +215,7 @@ export interface JobOffer {
   volunteerId: string;
   requestId: string;
   shelterId: string;
+  hubId: string;
   quantity: number;
   buffer: number;
   issuedAt: number;
@@ -224,10 +251,18 @@ export interface SurplusOpportunity {
   shelterId: string;
   available: number;
   detourMinutes: number;
-  baselineMinutes: number;
-  viaMinutes: number;
-  publishUntil: number;
+  /** Absent when the server sets no deadline for asking. */
+  publishUntil?: number;
   volunteerName: string;
+}
+
+/** A shelter nearby needs more than its driver carries. */
+export interface UrgentCall {
+  tripId: string;
+  shelterId: string;
+  /** The most they can use. */
+  quantity: number;
+  minutes: number;
 }
 
 /** Detour offer to the carrying volunteer after a shelter claims surplus. */
@@ -281,8 +316,10 @@ export interface AuditEntry {
   summary: string;
   outcome: 'ok' | 'conflict' | 'rejected' | 'system';
   entity?: string;
-  /** DynamoDB write the backend performs for this transition (shown in demo). */
+  /** API call and its result, or the mock's DynamoDB write. Admin page only. */
   write?: string;
+  /** DynamoDB records that call changes. Admin page only. */
+  records?: string;
 }
 
 export interface Config {
@@ -296,10 +333,51 @@ export interface Config {
   stopHandlingMinutes: number;
 }
 
+/** One hub's shelf, for the network view of the central hub. */
+export interface HubStock {
+  hubId: string;
+  name: string;
+  central: boolean;
+  free: number;
+  reserved: number;
+  /** Open need of the shelters this hub serves. */
+  shortage: number;
+}
+
+/** One hub's shelves, for the stock bar. */
+export interface Shelf {
+  hubId: string;
+  name: string;
+  main: boolean;
+  /** Physically at the hub, promised or not. */
+  stock: number;
+  max: number;
+  inTransit: number;
+  delivered: number;
+}
+
+/** A hub asking for more: delivery hubs ask the main hub, the main hub asks donors. */
+export interface StockAsk {
+  id: string;
+  hubId: string;
+  quantity: number;
+  createdAt: number;
+}
+
 export interface Board {
   serverTime: number;
   config: Config;
+  region: Region;
+  /** Map heading. */
+  areaName: string;
+  /** The hub that matters to this actor: their own, or the one serving them. */
   hub: Place;
+  hubs: Place[];
+  shelves: Shelf[];
+  /** Refills still waiting for an answer. The main hub sees every hub's. */
+  asks: StockAsk[];
+  /** Only for the central hub. */
+  network?: HubStock[];
   places: Place[];
   shelters: Shelter[];
   inventory: HubInventory;
@@ -309,7 +387,8 @@ export interface Board {
   offers: Offer[];
   lots: SurplusLot[];
   audit: AuditEntry[];
-  invariant: { ok: boolean; hub: number; onVehicles: number; delivered: number; expected: number };
+  /** `expected` is absent when the server does not publish an opening stock. */
+  invariant: { ok: boolean; hub: number; onVehicles: number; delivered: number; expected?: number };
 }
 
 /* ---------- Commands ---------- */
@@ -325,10 +404,13 @@ export interface RequestDraft {
   onHand: number;
   externalInbound: number;
   window: ReceivingWindow;
+  /** The shelter confirmed a cut large enough to need a second look. */
+  bulkCutConfirmed?: boolean;
+  urgent?: boolean;
 }
 
 export interface ApiErrorBody {
-  status: 400 | 403 | 404 | 409 | 422;
+  status: number;
   code: string;
   message: string;
   /** Current server state of the entity on conflict. */

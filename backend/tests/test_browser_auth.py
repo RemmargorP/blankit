@@ -12,7 +12,7 @@ from moto import mock_aws
 from functools import partial
 from pathlib import Path
 from scripts.seed_demo import seed_demo as seed_catalog
-seed_demo = partial(seed_catalog, fixture_path=Path(__file__).with_name("legacy_fixtures.json"))
+seed_demo = partial(seed_catalog, fixture_path=Path(__file__).with_name("dispatch_test_fixtures.json"))
 from src import board, browser_auth
 
 
@@ -163,7 +163,7 @@ class BrowserAuthTests(unittest.TestCase):
             driver_board = board.get_board(self.table, "volunteer", "volunteer-a")
             unrelated_board = board.get_board(self.table, "volunteer", "volunteer-b")
 
-        self.assertEqual((len(source_board["hubs"]), len(source_board["shelters"]), len(source_board["volunteers"])), (7, 12, 6))
+        self.assertEqual((len(source_board["hubs"]), len(source_board["shelters"]), len(source_board["volunteers"])), (4, 8, 10))
         self.assertEqual(source_board["actor"], {"role": "shelter", "entityId": "shelter-a"})
         self.assertLess(abs(source_board["serverTime"] - int(datetime.now(timezone.utc).timestamp() * 1000)), 5000)
         self.assertEqual(source_board["requests"], [self.request])

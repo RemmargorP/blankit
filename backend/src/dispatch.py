@@ -39,7 +39,7 @@ def rank(table, request, now):
         raise trips.TripConflict("Shelter location is missing")
     test_request = board.is_test_record(shelter, request["shelterId"])
     test_run = request["shelterId"].rsplit("-", 1)[-1]
-    hubs, volunteers = [], []
+    hubs, volunteers, main = [], [], []
     for item in board.scan_items(table):
         if board.is_test_record(item, item["pk"].partition("#")[2]) != test_request:
             continue
@@ -48,9 +48,13 @@ def rank(table, request, now):
         if item["pk"].startswith("HUB#") and item["available"] >= request["shortage"]:
             if shelter.get("serviceHubId", item["hubId"]) == item["hubId"]:
                 hubs.append(item)
+            elif item.get("hubType") == "central":
+                main.append(item)
         if item["pk"].startswith("VOLUNTEER#"):
             volunteers.append(item)
 
+    # A large request can be more than a delivery hub holds. The main hub covers it then.
+    hubs = hubs or main
     candidates, skipped = [], []
     attempted = request.get("attemptedVolunteerIds", [])
     for volunteer in volunteers:
@@ -77,20 +81,16 @@ def rank(table, request, now):
         if not within_window(request, minutes, now):
             skipped.append(dict(info, reason="cannot meet receiving deadline", eligible=False))
             continue
-        candidates.append(dict(info, hubId=hub_id, travelMinutes=minutes, eligible=True))
+        candidates.append(dict(info, hubId=hub_id, travelMinutes=minutes, capacity=volunteer["capacity"], eligible=True))
 
     if not candidates:
         return [], sorted(skipped, key=lambda item: item["volunteerId"])
-    fastest = min(item["travelMinutes"] for item in candidates)
     candidates.sort(key=lambda item: (
-        (0, item["tripsToday"], item["travelMinutes"], item["volunteerId"])
-        if item["travelMinutes"] <= fastest + 5 else
-        (1, item["travelMinutes"], item["tripsToday"], item["volunteerId"])
+        item["travelMinutes"], item["tripsToday"], -item["capacity"], item["volunteerId"],
     ))
     for index, item in enumerate(candidates):
         item["rank"] = index + 1
-        item["reason"] = ("within five minutes of fastest; fewer trips today preferred"
-                          if item["travelMinutes"] <= fastest + 5 else "longer travel time")
+        item["reason"] = "shortest travel time, then fewer trips today, then larger capacity"
     return candidates, sorted(skipped, key=lambda item: item["volunteerId"])
 
 
@@ -233,9 +233,12 @@ def expire_and_retry(table):
         except trips.TripConflict:
             continue
     retried = 0
-    for item in board.scan_items(table):
-        request = item.get("request")
-        if not request or not request.get("autoDispatch") or request["status"] != "pending_dispatch":
+    waiting = [item["request"] for item in board.scan_items(table) if item.get("request")]
+    # Shelters that gave blankets away, then urgent ones, then whoever confirmed first.
+    waiting.sort(key=lambda request: (not request.get("priority"), not request.get("urgent"),
+                                      request.get("confirmedAt", 0)))
+    for request in waiting:
+        if not request.get("autoDispatch") or request["status"] != "pending_dispatch":
             continue
         if request.get("nextDispatchAt", 0) > now or not within_window(request, 0, now):
             continue

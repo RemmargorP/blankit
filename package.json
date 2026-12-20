@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:mock": "VITE_API_BASE= vite",
+    "dev:local": "VITE_API_BASE=http://localhost:8787 vite",
+    "backend:local": "uv run --no-project --python 3.12 --with \"moto[dynamodb]>=5,<6\" scripts/local_backend.py",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
@@ -12,8 +15,8 @@
   },
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "^5.3.2",
-    "@fontsource-variable/shantell-sans": "^5.3.1",
     "clsx": "^2.1.1",
+    "leaflet": "^1.9.4",
     "lucide-react": "^1.94.0",
     "motion": "^15.0.3",
     "radix-ui": "^1.9.0",
@@ -23,6 +26,7 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
+    "@types/leaflet": "^1.9.23",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",

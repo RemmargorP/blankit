@@ -28,9 +28,9 @@ export const SHELTER_PLACES: Place[] = [
 ];
 
 export const SHELTERS: Shelter[] = [
-  { id: 'sh-a', name: 'Shelter A', area: 'Night shelter · north-east', placeId: 'pl-a', verified: true },
-  { id: 'sh-b', name: 'Shelter B', area: 'Community hall · east', placeId: 'pl-b', verified: true },
-  { id: 'sh-c', name: 'Shelter C', area: 'Family shelter · south-west', placeId: 'pl-c', verified: true },
+  { id: 'sh-a', name: 'Shelter A', area: 'Night shelter · north-east', placeId: 'pl-a', hubId: 'hub', verified: true },
+  { id: 'sh-b', name: 'Shelter B', area: 'Community hall · east', placeId: 'pl-b', hubId: 'hub', verified: true },
+  { id: 'sh-c', name: 'Shelter C', area: 'Family shelter · south-west', placeId: 'pl-c', hubId: 'hub', verified: true },
 ];
 
 interface VolunteerSeed {
@@ -68,8 +68,8 @@ export function seedVolunteers(now: number): Volunteer[] {
 }
 
 export const ACTORS: Actor[] = [
-  { id: 'act-hub', role: 'hub', name: 'Hub desk' },
-  ...SHELTERS.map<Actor>((s) => ({ id: `act-${s.id}`, role: 'shelter', name: `${s.name} coordinator`, shelterId: s.id })),
+  { id: 'act-hub', role: 'hub', name: 'Central Hub (main)', main: true },
+  ...SHELTERS.map<Actor>((s) => ({ id: `act-${s.id}`, role: 'shelter', name: s.name, shelterId: s.id })),
   ...VOLUNTEER_SEEDS.map<Actor>((v) => ({ id: `act-${v.id}`, role: 'volunteer', name: v.name, volunteerId: v.id })),
 ];
 

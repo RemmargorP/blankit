@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A folded blanket: four patches and a running stitch. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF" android:pathData="M36,30h36a6,6 0,0 1,6 6v36a6,6 0,0 1,-6 6h-36a6,6 0,0 1,-6 -6v-36a6,6 0,0 1,6 -6z" />
+    <path android:fillColor="#A6D5F5" android:pathData="M36,34h16v18h-18v-16a2,2 0,0 1,2 -2z" />
+    <path android:fillColor="#F2A93B" android:pathData="M56,56h18v16a2,2 0,0 1,-2 2h-16z" />
+    <path android:fillColor="#4A90D2" android:pathData="M56,34h16a2,2 0,0 1,2 2v16h-18z" />
+    <path android:fillColor="#DCEFFB" android:pathData="M34,56h18v18h-16a2,2 0,0 1,-2 -2z" />
+    <path android:strokeColor="#1B4B85" android:strokeWidth="1.8" android:strokeLineCap="round" android:pathData="M38,43h4M46,43h3M60,43h4M68,43h3M38,65h4M46,65h3M60,65h4M68,65h3" />
+</vector>

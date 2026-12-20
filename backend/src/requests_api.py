@@ -11,14 +11,18 @@ from functools import lru_cache
 from uuid import UUID, uuid4
 
 if __package__:
-    from . import activity, board, browser_auth, detours, dispatch, trips
+    from . import activity, board, browser_auth, demo_reset, detours, dispatch, driving, supply, trips, urgent
 else:
     import board
     import browser_auth
+    import demo_reset
     import detours
     import trips
     import activity
     import dispatch
+    import driving
+    import supply
+    import urgent
 
 
 @lru_cache(maxsize=1)
@@ -197,15 +201,17 @@ def revision_submission(current, payload):
 def revise_request(event):
     identifier = request_id((event.get("pathParameters") or {}).get("requestId"))
     payload = read_body(event)
-    unknown_fields = payload.keys() - EDITABLE_REQUEST_FIELDS - {"expectedVersion", "confirmBulkReduction"}
+    unknown_fields = payload.keys() - EDITABLE_REQUEST_FIELDS - {"expectedVersion", "confirmBulkReduction", "urgent"}
     if unknown_fields:
         raise ValueError("Unsupported request edit fields: " + ", ".join(sorted(unknown_fields)))
-    if not payload.keys() & EDITABLE_REQUEST_FIELDS:
+    if not payload.keys() & (EDITABLE_REQUEST_FIELDS | {"urgent"}):
         raise ValueError("Provide at least one editable request field")
     expected_version = quantity(payload.get("expectedVersion"), "expectedVersion", minimum=1)
     confirmed = payload.get("confirmBulkReduction", False)
     if type(confirmed) is not bool:
         raise ValueError("confirmBulkReduction must be a boolean")
+    if type(payload.get("urgent", False)) is not bool:
+        raise ValueError("urgent must be a boolean")
     table = request_table()
     key = trips.request_key(identifier)
     item = trips.get_item(table, key)
@@ -217,7 +223,10 @@ def revise_request(event):
     shortage = max(0, shortage - delivered)
     needed = submission["blanketsNeeded"]
     original_need = current["blanketsNeeded"]
-    unchanged = all(current.get(key) == value for key, value in submission.items())
+    is_urgent = payload.get("urgent", current.get("urgent", False))
+    unchanged = all(current.get(key) == value for key, value in submission.items()) and (
+        is_urgent == current.get("urgent", False)
+    )
     needs_repair = (
         (needed == 0 and current["status"] != "cancelled")
         or (shortage == 0 and current["status"] == "assigned")
@@ -246,12 +255,21 @@ def revise_request(event):
         elif trip["status"] == "reserved":
             if shortage:
                 status = "assigned"
+                other_writes = trips.extend_reservation(table, trip, shortage)
             else:
                 other_writes = trips.cancel_reservation(table, trip)
         elif trip["status"] == "out_for_delivery" and needed:
             status = "out_for_delivery" if shortage else ("delivered" if delivered else "no_shortage")
+        if trip["status"] == "out_for_delivery" and urgent.waiting(trip) and (
+            shortage <= trip["onBoardQuantity"] - trip.get("detourReservedQuantity", 0)
+        ):
+            # What is on board now covers it, so the nearby shelter keeps its blankets.
+            other_writes = [trips.versioned_update(table, trips.trip_key(trip["tripId"]), "trip", trip, {
+                "helps": [dict(entry, status="cancelled") if entry["status"] == "to_collect" else entry
+                          for entry in trip["helps"]],
+            })]
     update = trips.versioned_update(
-        table, key, "request", current, dict(submission, shortage=shortage, status=status,
+        table, key, "request", current, dict(submission, shortage=shortage, status=status, urgent=is_urgent,
                                              confirmedAt=trips.now_epoch(), phoneConfirmedAt=0)
     )
     trips.transaction(table, [update, *other_writes])
@@ -482,6 +500,17 @@ def shift_route(event, volunteer_id):
                               tripsToday=trips.trips_today(result)))
 
 
+def end_rest(table, volunteer_id):
+    """The driver chooses to take jobs again before the 15-minute rest is over."""
+    table.update_item(
+        Key=trips.volunteer_key(volunteer_id),
+        UpdateExpression="SET cooldownUntil = :none",
+        ConditionExpression="attribute_exists(pk)",
+        ExpressionAttributeValues={":none": 0},
+    )
+    return response(200, {"volunteerId": volunteer_id, "cooldownUntil": 0})
+
+
 def surplus_position(table, trip):
     shelter = trips.get_item(table, {"pk": f"SHELTER#{trip['shelterId']}", "sk": "METADATA"})
     if not shelter:
@@ -558,6 +587,34 @@ def claim_surplus(event, shelter_id):
     return response(*detours.create_offer(table, trip_id, offer_id, offer, new_target=target))
 
 
+def help_route(event, shelter_id):
+    payload = read_body(event)
+    return response(*urgent.promise(
+        request_table(), request_id((event.get("pathParameters") or {}).get("tripId"), "tripId"), shelter_id,
+        request_id(payload.get("helpId"), "helpId"), quantity(payload.get("quantity"), "quantity", minimum=1),
+    ))
+
+
+def collect_route(event):
+    payload = read_body(event)
+    return response(*urgent.collect(
+        request_table(), request_id((event.get("pathParameters") or {}).get("tripId"), "tripId"),
+        request_id(payload.get("operationId"), "operationId"), request_id(payload.get("helpId"), "helpId"),
+        quantity(payload.get("quantity"), "quantity"),
+    ))
+
+
+def stock_ask_route(event, route, hub_id):
+    payload = read_body(event)
+    table = request_table()
+    if route == "POST /stock-asks":
+        return response(*supply.create(table, hub_id, request_id(payload.get("askId"), "askId"),
+                                       quantity(payload.get("quantity"), "quantity", minimum=1)))
+    ask_id = request_id((event.get("pathParameters") or {}).get("askId"), "askId")
+    return response(*supply.answer(table, hub_id, entity_id(payload.get("hubId"), "hubId"), ask_id,
+                                   route.rsplit("/", 1)[1]))
+
+
 def handle_api_route(event, _context):
     route = event.get("routeKey")
     if route is None and event.get("action") == "expireDetourOffers":
@@ -581,6 +638,10 @@ def handle_api_route(event, _context):
             return reserve_request(event)
         if route == "POST /requests/{requestId}/auto-dispatch":
             return response(*dispatch.auto_dispatch(request_table(), request_id(event["pathParameters"]["requestId"])))
+        if route == "POST /trips/{tripId}/advance":
+            return response(*driving.advance(request_table(), request_id(event["pathParameters"]["tripId"], "tripId")))
+        if route == "POST /trips/{tripId}/collect":
+            return collect_route(event)
         if route == "POST /requests/{requestId}/confirm":
             return confirm_request(event)
         if route in {"POST /trips/{tripId}/accept", "POST /trips/{tripId}/decline"}:
@@ -647,30 +708,41 @@ def central_stock(table, central_id, payload):
     return response(201, receipt)
 
 
-def handler(event, context):
+def handle_authenticated(event, context, table):
     route = event.get("routeKey")
-    if route is None and event.get("action") == "expireDetourOffers":
-        return handle_api_route(event, context)
-
     try:
         browser_auth.principal(event)
         payload = read_body(event) if route in {
             "POST /requests", "POST /requests/{requestId}/dispatch", "POST /trips/{tripId}/offers",
         } else None
-        table = request_table()
         role, entity_id = browser_auth.authorize_route(table, event, route, payload)
         if route == "GET /board":
-            return response(200, board.get_board(table, role, entity_id))
+            snapshot = board.get_board(table, role, entity_id)
+            if browser_auth.is_admin(event):
+                snapshot["actor"]["admin"] = True
+            return response(200, snapshot)
+        if route == "POST /demo/reset":
+            if read_body(event).get("confirm") is not True:
+                raise ValueError("Send confirm: true to reset the demo for everyone")
+            return response(200, demo_reset.reset(table))
         if route == "GET /activity":
-            return response(200, {"activity": activity.list_events(table, role, entity_id)})
+            return response(200, {"activity": activity.list_events(
+                table, role, entity_id, everyone=browser_auth.is_admin(event))})
         if route == "GET /surplus":
-            return response(200, {"surplus": list_surplus(table, entity_id)})
+            return response(200, {"surplus": list_surplus(table, entity_id),
+                                  "urgent": urgent.list_calls(table, entity_id)})
         if route == "POST /central/stock":
             result = central_stock(table, entity_id, read_body(event))
         elif route == "PATCH /volunteers/me/shift":
             result = shift_route(event, entity_id)
+        elif route == "POST /volunteers/me/end-rest":
+            result = end_rest(table, entity_id)
         elif route == "POST /surplus/{tripId}/claim":
             result = claim_surplus(event, entity_id)
+        elif "/stock-asks" in (route or ""):
+            result = stock_ask_route(event, route, entity_id)
+        elif route == "POST /urgent/{tripId}/help":
+            result = help_route(event, entity_id)
         else:
             result = handle_api_route(event, context)
         if route and route.startswith(("POST ", "PATCH ")):
@@ -687,4 +759,32 @@ def handler(event, context):
     except ValueError as error:
         return response(400, {"message": str(error)})
     except trips.TripConflict as error:
+        return response(409, {"message": str(error)})
+
+
+# These only read, so they do not wait for the demo lock. Reading one offer is
+# left out because it can also expire that offer.
+READ_ONLY = {"GET /board", "GET /activity", "GET /surplus"}
+
+
+def handler(event, context):
+    route = event.get("routeKey")
+    scheduled = route is None and event.get("action") == "expireDetourOffers"
+    try:
+        if not scheduled:
+            browser_auth.principal(event)
+        table = request_table()
+        if route in READ_ONLY:
+            if trips.get_item(table, demo_reset.PENDING):
+                raise trips.TripConflict("Demo is resetting; retry shortly")
+            return handle_authenticated(event, context, table)
+        with demo_reset.exclusive(table, resetting=route == "POST /demo/reset"):
+            if scheduled:
+                return handle_api_route(event, context)
+            return handle_authenticated(event, context, table)
+    except browser_auth.AccessDenied as error:
+        return response(error.status_code, {"message": error.message})
+    except trips.TripConflict as error:
+        if scheduled:
+            return {"skipped": True}
         return response(409, {"message": str(error)})

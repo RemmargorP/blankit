@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, ApiError, newKey, type Actor, type Board, type Role, type SurplusOpportunity } from '../api';
+import { api, ApiError, newKey, type Actor, type Board, type Role, type SurplusOpportunity, type UrgentCall } from '../api';
 
-const POLL_MS = 1500;
+// Every board read scans the DynamoDB table, so poll AWS gently.
+const POLL_MS = api.mode === 'aws' ? 3000 : 1500;
 const ACTOR_KEY = 'blankit.actor';
 
 export interface Notice {
@@ -16,8 +17,15 @@ interface Session {
   actor: Actor | null;
   setActor: (id: string) => void;
   switchRole: (role: Role) => void;
+  /** True while the sign-in screen should be shown (AWS backend only). */
+  loginOpen: boolean;
+  openLogin: () => void;
+  closeLogin: () => void;
+  signIn: (input: string) => Promise<Actor[]>;
+  signOut: () => void;
   board: Board | null;
   surplus: SurplusOpportunity[];
+  urgent: UrgentCall[];
   loading: boolean;
   offline: string | null;
   refresh: () => Promise<void>;
@@ -43,7 +51,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [actorId, setActorId] = useState<string | null>(() => localStorage.getItem(ACTOR_KEY));
   const [board, setBoard] = useState<Board | null>(null);
   const [surplus, setSurplus] = useState<SurplusOpportunity[]>([]);
+  const [urgent, setUrgent] = useState<UrgentCall[]>([]);
   const [loading, setLoading] = useState(true);
+  const [ready, setReady] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [offline, setOffline] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [notices, setNotices] = useState<Notice[]>([]);
@@ -52,10 +63,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const intents = useRef(new Map<string, string>());
 
   useEffect(() => {
-    api.listActors().then(setActors).catch((e) => setOffline(String(e.message ?? e)));
+    api
+      .listActors()
+      .then(setActors)
+      .catch((e) => setOffline(String(e.message ?? e)))
+      .finally(() => setReady(true));
   }, []);
 
-  const actor = useMemo(() => actors.find((a) => a.id === actorId) ?? actors.find((a) => a.role === 'hub') ?? null, [actors, actorId]);
+  const actor = useMemo(() => actors.find((a) => a.id === actorId) ?? actors.find((a) => a.role === 'hub') ?? actors[0] ?? null, [actors, actorId]);
+  // Replies for someone you have since switched away from are dropped.
+  const current = useRef(actor);
+  current.current = actor;
 
   const notify = useCallback((n: Omit<Notice, 'id'>) => {
     const id = newKey();
@@ -66,29 +84,47 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => {
     if (!actor) return;
     try {
-      const [b, s] = await Promise.all([api.getBoard(actor), actor.role === 'shelter' ? api.getSurplus(actor) : Promise.resolve([])]);
+      const [b, s] = await Promise.all([api.getBoard(actor), actor.role === 'shelter' ? api.getNearby(actor) : Promise.resolve({ surplus: [], urgent: [] })]);
+      if (current.current?.id !== actor.id) return;
       offset.current = b.serverTime - Date.now();
       setBoard(b);
-      setSurplus(s);
+      setSurplus(s.surplus);
+      setUrgent(s.urgent);
       setOffline(null);
     } catch (e) {
-      setOffline(e instanceof Error ? e.message : 'Cannot reach the server.');
+      if (current.current?.id !== actor.id) return;
+      const refused = e instanceof ApiError && (e.status === 401 || e.status === 403);
+      setOffline(refused ? `the login code for ${actor.name} is no longer accepted` : e instanceof ApiError ? e.message : 'no connection');
     } finally {
       setLoading(false);
     }
   }, [actor]);
 
   useEffect(() => {
-    if (!actor) return;
     setLoading(true);
     setBoard(null);
-    refresh();
-    const t = window.setInterval(refresh, POLL_MS);
+    setSurplus([]);
+    setUrgent([]);
+  }, [actor]);
+
+  useEffect(() => {
+    if (!actor) return;
+    let busy = false;
+    const poll = async () => {
+      if (busy || (api.mode === 'aws' && document.hidden)) return;
+      busy = true;
+      await refresh();
+      busy = false;
+    };
+    poll();
+    const t = window.setInterval(poll, POLL_MS);
+    document.addEventListener('visibilitychange', poll);
     const onStorage = (e: StorageEvent) => e.key?.startsWith('blankit.mock') && refresh();
     window.addEventListener('storage', onStorage);
     return () => {
       window.clearInterval(t);
       window.removeEventListener('storage', onStorage);
+      document.removeEventListener('visibilitychange', poll);
     };
   }, [actor, refresh]);
 
@@ -104,6 +140,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const remembered = localStorage.getItem(`${ACTOR_KEY}.${role}`);
       const next = actors.find((a) => a.id === remembered) ?? actors.find((a) => a.role === role);
       if (next) setActor(next.id);
+      else if (api.auth) setAdding(true);
     },
     [actor, actors, setActor],
   );
@@ -131,7 +168,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       } catch (e) {
         if (e instanceof ApiError) {
           intents.current.delete(intent);
-          notify({ tone: e.status === 409 ? 'conflict' : 'error', title: e.status === 409 ? 'Someone got there first' : 'That did not go through', body: e.message });
+          notify({ tone: e.status === 409 ? 'conflict' : 'error', title: e.status === 409 && (api.mode === 'mock' || /changed|already|expired|no longer|refresh/i.test(e.message)) ? 'Someone got there first' : 'That did not go through', body: e.message });
           await refresh();
         } else {
           // Network failure: keep the key so a retry of this intent is deduplicated server-side.
@@ -145,6 +182,26 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [actor, notify, refresh],
   );
 
+  const signIn = useCallback(
+    async (input: string) => {
+      const added = await api.auth!.signIn(input);
+      setActors(await api.listActors());
+      // One code means "be this person", the admin starts at the main hub, and a whole file keeps whoever was active.
+      const start = added.length === 1 ? added[0] : added.find((a) => a.admin && a.main);
+      if (start) setActor(start.id);
+      setAdding(false);
+      setOffline(null);
+      return added;
+    },
+    [setActor],
+  );
+  const signOut = useCallback(() => {
+    api.auth?.signOut();
+    setActors([]);
+    setAdding(false);
+    setOffline(null);
+  }, []);
+
   const serverNow = useCallback(() => Date.now() + offset.current, []);
 
   const value: Session = {
@@ -152,8 +209,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     actor,
     setActor,
     switchRole,
+    loginOpen: !!api.auth && ready && (adding || actors.length === 0),
+    openLogin: () => setAdding(true),
+    closeLogin: () => setAdding(false),
+    signIn,
+    signOut,
     board,
     surplus,
+    urgent,
     loading,
     offline,
     refresh,

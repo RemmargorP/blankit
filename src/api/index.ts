@@ -1,18 +1,10 @@
+import { createAwsApi } from './awsApi';
 import type { BlankitApi } from './client';
-import { createHttpApi } from './httpApi';
 import { createMockApi } from './mockApi';
 
+/** The API address is public. Login codes are not, and are never read from the build. */
 const base = import.meta.env.VITE_API_BASE as string | undefined;
 
-/** Demo tokens for seeded actors, issued by the backend and pasted into .env.local as JSON: {"act-hub":"…"}. */
-const tokens: Record<string, string> = (() => {
-  try {
-    return JSON.parse((import.meta.env.VITE_DEMO_TOKENS as string | undefined) ?? '{}');
-  } catch {
-    return {};
-  }
-})();
-
-export const api: BlankitApi = base ? createHttpApi(base, (a) => tokens[a.id]) : createMockApi();
+export const api: BlankitApi = base ? createAwsApi(base) : createMockApi();
 export * from './types';
 export { newKey } from './client';

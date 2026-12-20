@@ -1,5 +1,22 @@
 node_modules
 dist
-.env.local
+.env
+.env.*
+!.env.example
+*demo*codes*.json
+*demo*login*.json
+*.private.json
+aws_full*
 .impeccable/config.local.json
 *.tsbuildinfo
+
+# Android build
+*.apk
+android/build/
+
+# Private handoff files
+blanket_demo_login_provide_code.json
+blankit-admin-code.json
+admin_reset_update1.md
+for_u_naggu*
+.DS_Store

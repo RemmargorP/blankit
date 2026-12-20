@@ -1,0 +1,10 @@
+{
+  // Public site: https://docs.aws.amazon.com/amplify/
+  "name": "blankit",
+  "deploy": {
+    "install": "npm ci",
+    "build": "npm run build",
+    "output_directory": "dist"
+  },
+  "spa_fallback": "/index.html"
+}

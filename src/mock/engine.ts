@@ -30,6 +30,7 @@ import {
   type TripStop,
   type Volunteer,
 } from '../api/types';
+import { REGIONS } from '../map/regions';
 import { ACTORS, DEFAULT_CONFIG, HUB, INITIAL_STOCK, SHELTERS, SHELTER_PLACES, seedVolunteers, travelMinutes } from './seed';
 
 const MIN = 60_000;
@@ -127,7 +128,12 @@ export class Engine {
     const full: Board = {
       serverTime: this.now(),
       config: clone(s.config),
+      region: 'bhopal',
+      areaName: REGIONS.bhopal.title,
       hub: HUB,
+      hubs: [HUB],
+      shelves: [{ hubId: HUB.id, name: HUB.name, main: true, stock: hub, max: Math.max(expected, hub), inTransit: onVehicles, delivered }],
+      asks: [],
       places: [HUB, ...SHELTER_PLACES],
       shelters: SHELTERS,
       inventory: { ...s.inventory, onVehicles, delivered },
@@ -182,7 +188,7 @@ export class Engine {
       if (trip.stops.some((st) => st.shelterId === sid && st.status === 'pending')) continue;
       const v = this.detourQuote(trip, sid);
       if (!v.viable) continue;
-      out.push({ lotId: lot.id, tripId: trip.id, shelterId: sid, available: lot.unallocated, detourMinutes: v.detour, baselineMinutes: v.baseline, viaMinutes: v.via, publishUntil: lot.publishUntil, volunteerName: this.vol(trip.volunteerId).name });
+      out.push({ lotId: lot.id, tripId: trip.id, shelterId: sid, available: lot.unallocated, detourMinutes: v.detour, publishUntil: lot.publishUntil, volunteerName: this.vol(trip.volunteerId).name });
     }
     return out;
   }
@@ -618,6 +624,7 @@ export class Engine {
       volunteerId: v.id,
       requestId: r.id,
       shelterId: r.shelterId,
+      hubId: HUB.id,
       quantity: need,
       buffer,
       issuedAt: now,
@@ -644,6 +651,7 @@ export class Engine {
     const trip: Trip = {
       id: this.id('trip'),
       volunteerId: v.id,
+      hubId: HUB.id,
       status: 'RESERVED',
       version: 1,
       routeRevision: 1,
@@ -835,6 +843,7 @@ export class Engine {
       version: 1,
       status: 'QUEUED',
       source: 'regular',
+      netNeed: rest,
       quantity: rest,
       committed: 0,
       delivered: 0,

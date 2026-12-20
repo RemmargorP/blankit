@@ -51,12 +51,29 @@ def handler(event, _context):
     digest = hashlib.sha256(code.encode("ascii")).hexdigest()
     table = boto3.resource("dynamodb").Table(os.environ["BLANKET_RUN_TABLE"])
     credential = trips.get_item(table, {"pk": f"LOGIN#{digest}", "sk": "METADATA"})
-    if not credential or not valid_identity(credential.get("role"), credential.get("entityId")):
+    if not credential:
         return {"isAuthorized": False}
-    return {
-        "isAuthorized": True,
-        "context": {"role": credential["role"], "entityId": credential["entityId"]},
-    }
+    admin = credential.get("role") == "admin" and credential.get("entityId") == "admin"
+    role, entity_id = credential.get("role"), credential.get("entityId")
+    if admin:
+        headers = event.get("headers", {})
+        values = [value for key, value in headers.items() if key.lower() == "x-act-as"]
+        if not values:
+            role, entity_id = "hub", "hub-a"
+        elif len(values) == 1 and isinstance(values[0], str) and values[0].count("/") == 1:
+            role, entity_id = values[0].split("/")
+        else:
+            return {"isAuthorized": False}
+    if not valid_identity(role, entity_id):
+        return {"isAuthorized": False}
+    context = {"role": role, "entityId": entity_id}
+    if admin:
+        context["admin"] = True
+    return {"isAuthorized": True, "context": context}
+
+
+def is_admin(event):
+    return event.get("requestContext", {}).get("authorizer", {}).get("lambda", {}).get("admin") is True
 
 
 def principal(event):
@@ -116,7 +133,7 @@ def trip_visible(trip, role, entity_id, offers=()):
     if is_trip_actor(trip, role, entity_id):
         return True
     return bool(trip and role == "shelter" and any(
-        offer.get("shelterId") == entity_id for offer in offers
+        entry.get("shelterId") == entity_id for entry in [*offers, *trip.get("helps", [])]
     ))
 
 
@@ -140,12 +157,37 @@ def actor_record_exists(table, role, entity_id):
     return trips.get_item(table, key) is not None
 
 
+def serves(table, hub_id, shelter_id):
+    """The central hub may approve for anyone; a delivery hub only for its own shelters."""
+    hub = trips.get_item(table, trips.hub_key(hub_id))
+    shelter = trips.get_item(table, {"pk": f"SHELTER#{shelter_id}", "sk": "METADATA"})
+    return bool(hub and shelter and (
+        hub.get("hubType") == "central" or shelter.get("serviceHubId") == hub_id
+    ))
+
+
 def authorize_route(table, event, route, payload=None):
     role, entity_id = principal(event)
     payload = payload or {}
     arguments = event.get("pathParameters") or {}
 
+    if is_admin(event) and not actor_record_exists(table, role, entity_id):
+        raise AccessDenied()
+    if route == "POST /demo/reset":
+        hub = trips.get_item(table, trips.hub_key(entity_id)) if role == "hub" else None
+        if is_admin(event) or (hub and hub.get("hubType") == "central"):
+            return role, entity_id
+        raise AccessDenied()
     if route == "POST /central/stock":
+        hub = trips.get_item(table, trips.hub_key(entity_id)) if role == "hub" else None
+        if hub and hub.get("hubType") == "central":
+            return role, entity_id
+        raise AccessDenied()
+    if route == "POST /stock-asks":
+        if role == "hub" and actor_record_exists(table, role, entity_id):
+            return role, entity_id
+        raise AccessDenied()
+    if route in {"POST /stock-asks/{askId}/approve", "POST /stock-asks/{askId}/decline"}:
         hub = trips.get_item(table, trips.hub_key(entity_id)) if role == "hub" else None
         if hub and hub.get("hubType") == "central":
             return role, entity_id
@@ -154,11 +196,11 @@ def authorize_route(table, event, route, payload=None):
         return role, entity_id
     if route == "GET /activity":
         return role, entity_id
-    if route in {"GET /surplus", "POST /surplus/{tripId}/claim"}:
+    if route in {"GET /surplus", "POST /surplus/{tripId}/claim", "POST /urgent/{tripId}/help"}:
         if role == "shelter" and actor_record_exists(table, role, entity_id):
             return role, entity_id
         raise AccessDenied()
-    if route == "PATCH /volunteers/me/shift":
+    if route in {"PATCH /volunteers/me/shift", "POST /volunteers/me/end-rest"}:
         if role == "volunteer" and actor_record_exists(table, role, entity_id):
             return role, entity_id
         raise AccessDenied()
@@ -177,6 +219,11 @@ def authorize_route(table, event, route, payload=None):
             if request_visible(request, role, entity_id, detour_trip):
                 return role, entity_id
             raise AccessDenied(404, "Shelter request not found")
+        if (
+            route == "POST /requests/{requestId}/auto-dispatch"
+            and request and role == "hub" and serves(table, entity_id, request["shelterId"])
+        ):
+            return role, entity_id
         if request and role == "shelter" and request.get("shelterId") == entity_id:
             return role, entity_id
         if (
@@ -194,7 +241,8 @@ def authorize_route(table, event, route, payload=None):
         "POST /trips/{tripId}/dropoffs", "POST /trips/{tripId}/hub-check-in",
         "POST /trips/{tripId}/offers", "GET /trips/{tripId}/offers/{offerId}",
         "POST /trips/{tripId}/offers/{offerId}/accept", "POST /trips/{tripId}/offers/{offerId}/decline",
-        "POST /trips/{tripId}/accept", "POST /trips/{tripId}/decline",
+        "POST /trips/{tripId}/accept", "POST /trips/{tripId}/decline", "POST /trips/{tripId}/collect",
+        "POST /trips/{tripId}/advance",
     }
     if route not in trip_routes:
         raise AccessDenied()
@@ -224,7 +272,7 @@ def authorize_route(table, event, route, payload=None):
     if route == "POST /trips/{tripId}/hub-check-in" and assigned and role == "hub":
         return role, entity_id
     if assigned and role == "volunteer" and route in {
-        "POST /trips/{tripId}/dropoffs",
+        "POST /trips/{tripId}/dropoffs", "POST /trips/{tripId}/collect", "POST /trips/{tripId}/advance",
         "POST /trips/{tripId}/offers/{offerId}/accept",
         "POST /trips/{tripId}/offers/{offerId}/decline",
         "POST /trips/{tripId}/accept", "POST /trips/{tripId}/decline",

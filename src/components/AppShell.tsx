@@ -1,21 +1,26 @@
 import { clsx } from 'clsx';
 import { AnimatePresence, motion } from 'motion/react';
-import { CheckCircle2, ChevronDown, CircleAlert, FlaskConical, Info, RotateCcw, Swords, Timer, X } from 'lucide-react';
+import { CheckCircle2, ChevronDown, CircleAlert, Database, FlaskConical, Info, LogOut, RotateCcw, Swords, Timer, UserPlus, X } from 'lucide-react';
 import { Popover, Select } from 'radix-ui';
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router';
 import { api, type Role } from '../api';
 import { SCENARIOS } from '../mock/scenarios';
-import { clock } from '../lib/format';
+import { StatusDot } from './ui';
 import { useSession } from '../state/session';
 
-const ROLE_HOME: Record<Role, string> = { shelter: '/shelter', volunteer: '/volunteer', hub: '/board' };
+const ROLE_HOME: Record<Role, string> = { shelter: '/shelter', volunteer: '/volunteer', hub: '/hub' };
 const ROLE_LABEL: Record<Role, string> = { shelter: 'Shelter', volunteer: 'Volunteer', hub: 'Hub' };
+
+const ADMIN_NAV = [
+  { to: '/admin', label: 'Overview' },
+  { to: '/admin/stock', label: 'Stock' },
+  { to: '/admin/log', label: 'API and data' },
+];
 
 const NAV: Record<Role, { to: string; label: string }[]> = {
   hub: [
-    { to: '/board', label: 'Dispatch board' },
-    { to: '/hub', label: 'Stock desk' },
+    { to: '/hub', label: 'Hub' },
     { to: '/activity', label: 'Activity' },
   ],
   shelter: [
@@ -29,17 +34,24 @@ const NAV: Record<Role, { to: string; label: string }[]> = {
 };
 
 export function AppShell({ children }: { children: ReactNode }) {
-  const { actor, actors, setActor, switchRole, offline, board } = useSession();
+  const { actor, actors, setActor, switchRole, offline, board, loginOpen, closeLogin } = useSession();
   const nav = useNavigate();
   const loc = useLocation();
+  const main = actors.find((a) => a.main);
 
   useEffect(() => {
-    if (!actor) return;
-    const allowed = NAV[actor.role].some((n) => loc.pathname.startsWith(n.to));
+    if (!actor || loginOpen) return;
+    // The address bar is already right when a tap changes both the person and the page; `loc` may lag behind.
+    const path = window.location.pathname;
+    if (path.startsWith('/admin') && actor.admin && !actor.main && main) return setActor(main.id);
+    const allowed = NAV[actor.role].some((n) => path.startsWith(n.to)) || (actor.main && path.startsWith('/admin'));
     if (!allowed) nav(ROLE_HOME[actor.role], { replace: true });
-  }, [actor, loc.pathname, nav]);
+  }, [actor, loginOpen, loc.pathname, nav]);
 
-  const role = actor?.role;
+  // The admin page reads the whole network, which is what the main hub sees.
+  const inAdmin = !!actor?.main && loc.pathname.startsWith('/admin');
+  const role = inAdmin ? undefined : actor?.role;
+  const tabs = inAdmin ? ADMIN_NAV : actor ? NAV[actor.role] : [];
   const sameRole = actors.filter((a) => a.role === role);
 
   return (
@@ -47,42 +59,57 @@ export function AppShell({ children }: { children: ReactNode }) {
       <header className="quilt-band relative text-white">
         <div className="mx-auto flex max-w-[1480px] flex-wrap items-center gap-x-5 gap-y-3 px-4 pt-4 pb-5 sm:px-7">
           <a href="/" className="flex items-baseline gap-2" aria-label="Blankit home">
-            <span className="font-display text-[30px] leading-none font-extrabold tracking-[-0.03em]">Blankit</span>
+            <span className="font-[family-name:var(--font-logo)] text-[30px] [font-size-adjust:none] leading-none font-extrabold tracking-[-0.03em]">Blankit</span>
           </a>
 
-          <div role="tablist" aria-label="View as" className="flex rounded-[14px] bg-white/16 p-1 ring-1 ring-white/25">
+          {actor && <div role="tablist" aria-label="View as" className="flex max-sm:order-1 rounded-[14px] bg-white/16 p-1 ring-1 ring-white/25">
+            {main?.admin && (
+              <button
+                role="tab"
+                aria-selected={inAdmin}
+                onClick={() => {
+                  closeLogin();
+                  setActor(main.id);
+                  nav('/admin');
+                }}
+                className={clsx('h-9 rounded-[10px] px-3 text-[14px] font-semibold transition-colors sm:px-4', inAdmin ? 'bg-white text-frost-800 shadow-sm' : 'text-white/90 hover:bg-white/12')}
+              >
+                Admin
+              </button>
+            )}
             {(Object.keys(ROLE_HOME) as Role[]).map((r) => (
               <button
                 key={r}
                 role="tab"
                 aria-selected={role === r}
                 onClick={() => {
+                  const known = actors.some((a) => a.role === r);
+                  if (known) closeLogin();
                   switchRole(r);
-                  nav(ROLE_HOME[r]);
+                  if (known) nav(ROLE_HOME[r]);
                 }}
-                className={clsx('h-9 rounded-[10px] px-3.5 text-[14px] font-semibold transition-colors sm:px-4', role === r ? 'bg-white text-frost-800 shadow-sm' : 'text-white/90 hover:bg-white/12')}
+                className={clsx('h-9 rounded-[10px] px-3 text-[14px] font-semibold transition-colors sm:px-4', role === r ? 'bg-white text-frost-800 shadow-sm' : 'text-white/90 hover:bg-white/12')}
               >
                 {ROLE_LABEL[r]}
               </button>
             ))}
-          </div>
+          </div>}
 
           {actor && sameRole.length > 1 && (
             <Select.Root value={actor.id} onValueChange={setActor}>
-              <Select.Trigger aria-label={`Signed in as`} className="inline-flex h-10 items-center gap-2 rounded-xl bg-white/16 px-3.5 text-[14px] font-semibold ring-1 ring-white/25 hover:bg-white/22">
-                <span className="text-white/75">as</span>
+              <Select.Trigger aria-label="Signed in as" className="inline-flex max-sm:order-1 h-10 items-center gap-2 rounded-xl bg-white/16 px-3.5 text-[14px] font-semibold ring-1 ring-white/25 hover:bg-white/22">
                 <Select.Value />
                 <ChevronDown className="size-4 opacity-80" />
               </Select.Trigger>
               <Select.Portal>
-                <Select.Content position="popper" sideOffset={6} className="z-50 min-w-[220px] overflow-hidden rounded-2xl bg-white p-1.5 text-ink shadow-[var(--shadow-lift)]">
+                <Select.Content position="popper" sideOffset={6} className="z-50 max-h-[min(420px,var(--radix-select-content-available-height))] min-w-[220px] overflow-hidden rounded-2xl bg-white p-1.5 text-ink shadow-[var(--shadow-lift)]">
                   <Select.Viewport>
                     {sameRole.map((a) => {
                       const v = a.volunteerId ? board?.volunteers.find((x) => x.id === a.volunteerId) : undefined;
                       return (
                         <Select.Item key={a.id} value={a.id} className="flex cursor-pointer items-center justify-between gap-4 rounded-xl px-3 py-2.5 text-[15px] outline-none data-[highlighted]:bg-frost-100">
                           <Select.ItemText>{a.name}</Select.ItemText>
-                          {v && <span className="text-[12.5px] text-muted">cap {v.capacity}</span>}
+                          {v && <StatusDot online={v.onShift} />}
                         </Select.Item>
                       );
                     })}
@@ -91,31 +118,25 @@ export function AppShell({ children }: { children: ReactNode }) {
               </Select.Portal>
             </Select.Root>
           )}
-          {actor && sameRole.length === 1 && <span className="text-[14px] font-semibold text-white/85">as {actor.name}</span>}
+          {actor && !inAdmin && sameRole.length === 1 && <span className="max-sm:order-1 text-[14px] font-semibold text-white/85">{actor.name}</span>}
 
           <div className="ml-auto flex items-center gap-2.5">
-            <span className="rounded-full bg-frost-900/70 px-3 py-1.5 text-[12.5px] font-semibold ring-1 ring-white/20">
-              <span className="md:hidden">Simulated</span>
-              <span className="hidden md:inline">{api.mode === 'mock' ? 'Mock server' : 'AWS API'} · simulated map &amp; times</span>
-            </span>
-            {board && <span className="num rounded-full bg-frost-900/70 px-3 py-1.5 text-[13px] font-bold ring-1 ring-white/20" title="Server clock">{clock(board.serverTime)}</span>}
-            <DemoMenu />
+            {actor && <DemoMenu />}
           </div>
         </div>
 
         <nav aria-label="Sections" className="mx-auto flex max-w-[1480px] gap-1 overflow-x-auto px-4 sm:px-7">
-          {(role ? NAV[role] : []).map((n) => (
+          {(loginOpen ? [] : tabs).map((n) => (
             <NavLink
               key={n.to}
               to={n.to}
+              end={n.to === '/admin'}
               className={({ isActive }) => clsx('relative whitespace-nowrap rounded-t-xl px-4 pt-2.5 pb-3 text-[15px] font-semibold transition-colors', isActive ? 'bg-snow text-frost-800' : 'text-white/85 hover:text-white')}
             >
               {n.label}
             </NavLink>
           ))}
         </nav>
-        {/* Running-stitch hem along the band. */}
-        <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-[46px] h-[2px] opacity-40" style={{ backgroundImage: 'linear-gradient(90deg, #fff 0 55%, transparent 55% 100%)', backgroundSize: '16px 2px' }} />
       </header>
 
       {offline && (
@@ -131,19 +152,67 @@ export function AppShell({ children }: { children: ReactNode }) {
 }
 
 function DemoMenu() {
-  const { actor, actors, board, run, refresh, notify } = useSession();
+  const { actor, actors, board, run, refresh, notify, openLogin, signOut, setActor } = useSession();
+  const nav = useNavigate();
+  const [asking, setAsking] = useState(false);
   const pending = board?.offers.filter((o) => o.status === 'PENDING') ?? [];
-  const hubActor = actors.find((a) => a.role === 'hub');
+  const main = actors.find((a) => a.main);
   return (
-    <Popover.Root>
+    <Popover.Root onOpenChange={() => setAsking(false)}>
       <Popover.Trigger className="inline-flex h-10 items-center gap-2 rounded-xl bg-white px-3.5 text-[14px] font-bold text-frost-800 shadow-sm hover:bg-frost-50">
         <FlaskConical className="size-4" aria-hidden />
         Demo
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content align="end" sideOffset={8} className="z-50 w-[340px] rounded-2xl bg-white p-4 text-ink shadow-[var(--shadow-lift)]">
-          <p className="font-display text-lg font-bold">Demo controls</p>
-          <p className="mt-1 text-[13.5px] text-muted">For judges and rehearsal. These act on the mock server only; the real API never trusts time from a browser.</p>
+          <p className="font-display text-lg font-bold">Demo</p>
+
+          {main && (
+            <div className="mt-3 flex flex-col gap-1.5">
+              <Popover.Close asChild>
+                <button
+                  className="inline-flex items-center gap-2 rounded-lg bg-frost-50 px-3 py-2 text-left text-[14px] font-semibold ring-1 ring-frost-200 hover:bg-frost-100"
+                  onClick={() => {
+                    if (actor?.id !== main.id) setActor(main.id);
+                    nav('/admin');
+                  }}
+                >
+                  <Database className="size-4" aria-hidden /> Open the admin page
+                </button>
+              </Popover.Close>
+              {asking ? (
+                <div className="rounded-lg bg-berry-50 p-3 ring-1 ring-berry-500/30">
+                  <p className="text-[13.5px] text-berry-700">This clears every request and delivery, for everyone using the demo.</p>
+                  <div className="mt-2 flex gap-2">
+                    <Popover.Close asChild>
+                      <button className="rounded-lg bg-berry-700 px-3 py-1.5 text-[13.5px] font-semibold text-white" onClick={() => run('reset', () => api.demo.reset!(main), { success: 'Demo reset to its starting state' })}>
+                        Yes, reset
+                      </button>
+                    </Popover.Close>
+                    <button className="rounded-lg px-3 py-1.5 text-[13.5px] font-semibold text-berry-700 hover:bg-berry-100" onClick={() => setAsking(false)}>
+                      Keep it
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button className="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-left text-[14px] font-semibold text-berry-700 hover:bg-berry-50" onClick={() => setAsking(true)}>
+                  <RotateCcw className="size-4" aria-hidden /> Reset demo
+                </button>
+              )}
+            </div>
+          )}
+
+          {api.auth && (
+            <div className="mt-4 flex flex-col gap-1.5">
+              <p className="text-[13.5px] text-muted">Signed in as {main?.admin ? 'admin' : actors.length === 1 ? actor?.name : `${actors.length} people`}.</p>
+              <Popover.Close asChild><button className="inline-flex items-center gap-2 rounded-lg bg-frost-50 px-3 py-2 text-left text-[14px] font-semibold ring-1 ring-frost-200 hover:bg-frost-100" onClick={openLogin}>
+                <UserPlus className="size-4" aria-hidden /> Add another person
+              </button></Popover.Close>
+              <Popover.Close asChild><button className="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-left text-[14px] font-semibold text-berry-700 hover:bg-berry-50" onClick={signOut}>
+                <LogOut className="size-4" aria-hidden /> Sign everyone out
+              </button></Popover.Close>
+            </div>
+          )}
 
           {api.demo.advanceClock && (
             <div className="mt-4">
@@ -198,22 +267,14 @@ function DemoMenu() {
               <div className="flex flex-col gap-1.5">
                 {SCENARIOS.map((s) => (
                   <button key={s.id} className="rounded-lg bg-frost-50 px-3 py-2 text-left ring-1 ring-frost-200 hover:bg-frost-100" onClick={() => run('scenario', async () => api.demo.loadScenario!(s.id), { success: `Loaded: ${s.label}` })}>
-                    <span className="block text-[14px] font-semibold">{s.label}</span>
-                    <span className="block text-[12.5px] text-muted">{s.hint}</span>
+                    <span className="block text-[14px] font-semibold">{api.mode === 'mock' ? s.label : s.label.replace('Asha', 'the volunteer')}</span>
+                    <span className="block text-[12.5px] text-muted">{api.mode === 'mock' ? s.hint : s.hint.replace('300 blankets at hub', '300 blankets across four hubs').replace('Asha is', 'A volunteer is').replace('Asha has', 'they have')}</span>
                   </button>
                 ))}
               </div>
             </div>
           )}
 
-          <div className="mt-4 border-t-2 border-dashed border-frost-100 pt-3">
-            <button
-              className="inline-flex items-center gap-2 text-[14px] font-semibold text-berry-700 hover:underline"
-              onClick={() => hubActor && run('reset', async () => api.demo.reset(hubActor), { success: 'Demo reset: 300 blankets at hub' })}
-            >
-              <RotateCcw className="size-4" aria-hidden /> Reset demo data
-            </button>
-          </div>
           <Popover.Arrow className="fill-white" />
         </Popover.Content>
       </Popover.Portal>

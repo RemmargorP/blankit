@@ -119,6 +119,35 @@ def cancel_reservation(table, trip, status="cancelled"):
     return [versioned_update(table, trip_key(trip["tripId"]), "trip", trip, changes), *writes]
 
 
+def extend_reservation(table, trip, shortage):
+    """Hold more stock for a trip that has not loaded yet, up to what the driver can carry."""
+    hub = get_item(table, hub_key(trip["hubId"]))
+    volunteer = get_item(table, volunteer_key(trip["volunteerId"]))
+    reserved = trip["reservedQuantity"]
+    target = min(shortage, volunteer["capacity"], reserved + hub["available"])
+    extra = target - reserved
+    if extra <= 0:
+        return []
+    stock = {"Update": {
+        "TableName": table.name,
+        "Key": hub_key(trip["hubId"]),
+        "UpdateExpression": "SET #available = #available - :extra, #reserved = #reserved + :extra",
+        "ConditionExpression": "#available >= :extra",
+        "ExpressionAttributeNames": {"#available": "available", "#reserved": "reserved"},
+        "ExpressionAttributeValues": {":extra": extra},
+    }}
+    driver = {"ConditionCheck": {
+        "TableName": table.name,
+        "Key": volunteer_key(trip["volunteerId"]),
+        "ConditionExpression": "activeTripId = :trip",
+        "ExpressionAttributeValues": {":trip": trip["tripId"]},
+    }}
+    return [
+        versioned_update(table, trip_key(trip["tripId"]), "trip", trip, {"reservedQuantity": target}),
+        stock, driver,
+    ]
+
+
 def pickup(table, trip, request, quantity):
     now = now_epoch()
     if now - request.get("confirmedAt", 0) > CONFIRMATION_MAX_AGE:
@@ -161,9 +190,12 @@ def dropoff(_table, trip, request, quantity):
     if quantity > min(unallocated, request["shortage"]):
         raise TripConflict("Drop-off exceeds stock on board or the shelter's remaining shortage")
     shortage = request["shortage"] - quantity
+    # Blankets collected from a nearby shelter left the vehicle with this drop-off.
+    helps = {"helps": [dict(item, status="delivered") if item["status"] == "collected" else item
+                       for item in trip["helps"]]} if trip.get("helps") else {}
     return (
         {"onBoardQuantity": trip["onBoardQuantity"] - quantity,
-         "deliveredQuantity": trip["deliveredQuantity"] + quantity},
+         "deliveredQuantity": trip["deliveredQuantity"] + quantity, **helps},
         {"shortage": shortage, "blanketsDelivered": request.get("blanketsDelivered", 0) + quantity,
          "status": "partially_delivered" if shortage else "delivered"},
         [],
@@ -209,6 +241,8 @@ def detour_dropoff(table, trip, _primary, quantity, offer_id):
 def check_in(table, trip, request, quantity):
     if trip.get("activeOfferId"):
         raise TripConflict("Resolve the active detour before checking in")
+    if any(item["status"] == "to_collect" for item in trip.get("helps", [])):
+        raise TripConflict("Collect the blankets promised by the nearby shelter first")
     if quantity != trip["onBoardQuantity"]:
         raise TripConflict("Check-in quantity must match the remaining stock on board")
     key = volunteer_key(trip["volunteerId"])
@@ -272,9 +306,11 @@ def replay(action_record, submission):
     return 200, action_record["result"]
 
 
-def record_stop(table, trip, action, offer_id, writes):
+def record_stop(table, trip, action, offer_id, writes, shelter_id=None):
     """Update the volunteer marker and next dispatch origin with the stock movement."""
-    if action == "dropoffs":
+    if shelter_id:
+        stop = get_item(table, {"pk": "SHELTER#" + shelter_id, "sk": "METADATA"})
+    elif action == "dropoffs":
         shelter_id = trip["shelterId"]
         if offer_id:
             shelter_id = get_item(table, offer_key(trip["tripId"], offer_id))["offer"]["shelterId"]
@@ -330,7 +366,7 @@ def record_movement(table, trip_id, operation_id, action, quantity, offer_id=Non
             trip_changes, request_changes, stock_writes = move(table, trip, request, quantity)
         else:
             trip_changes, request_changes, stock_writes = detour_dropoff(table, trip, request, quantity, offer_id)
-        trip_changes["legStartedAt"] = now_epoch()
+        trip_changes.update(legStartedAt=now_epoch(), legShift=0)
         record_stop(table, trip, action, offer_id, stock_writes)
         trip_write = versioned_update(table, key, "trip", trip, trip_changes)
         result = trip_write["Update"]["ExpressionAttributeValues"][":updated"]

@@ -1,235 +1,299 @@
 import { clsx } from 'clsx';
-import { CheckCircle2, CircleAlert, PhoneCall, RotateCcw, Truck, Warehouse } from 'lucide-react';
+import { Check, CircleAlert, HandHeart, Inbox, PackagePlus, PhoneCall, RotateCcw, TriangleAlert, Truck } from 'lucide-react';
 import { useState } from 'react';
-import { api, type Board, type Trip } from '../api';
+import { api, type BlanketRequest, type Board, type JobOffer, type Shelf, type StockAsk, type Trip } from '../api';
+import { Deadline, RequestTag } from '../components/bits';
+import { isLow, StockBar } from '../components/StockBar';
 import { Button, Checkbox, Empty, Panel, Stepper, Stitch, Tag } from '../components/ui';
-import { clock } from '../lib/format';
-import { stockLook } from '../lib/states';
+import { blankets, clock } from '../lib/format';
 import { useSession } from '../state/session';
 
+const OPEN: BlanketRequest['status'][] = ['QUEUED', 'MATCHING', 'ASSIGNED', 'IN_TRANSIT', 'NEEDS_RECONFIRM', 'DRAFT'];
+
 export function HubView() {
-  const { board } = useSession();
+  const { board, actor } = useSession();
   if (!board) return <div className="h-96 animate-pulse rounded-[var(--radius-quilt)] bg-white/70" />;
-  const outgoing = board.trips.filter((t) => t.status === 'RESERVED');
-  const returning = board.trips.filter((t) => (t.status === 'RETURNING' || t.status === 'LOADED') && t.stops[t.nextStop]?.kind === 'return');
-  const onRoad = board.trips.filter((t) => t.status === 'LOADED' && t.stops[t.nextStop]?.kind === 'drop');
-  const reviews = board.requests.filter((r) => r.bulkReview);
+
+  const own = actor?.hubId ?? board.hub.id;
+  const servingHub = (r: BlanketRequest) => board.shelters.find((s) => s.id === r.shelterId)?.hubId ?? own;
+  // The main hub sees every open request; the others only see their own shelters.
+  const open = board.requests
+    .filter((r) => OPEN.includes(r.status) && (actor?.main || servingHub(r) === own || tripFor(board, r)?.hubId === own))
+    .sort((a, b) => Number(servingHub(b) === own) - Number(servingHub(a) === own) || a.createdAt - b.createdAt);
+  const asks = actor?.main ? board.asks.filter((a) => a.hubId !== own) : [];
+  const returning = board.trips.filter((t) => t.hubId === own && (t.status === 'RETURNING' || t.status === 'LOADED') && t.stops[t.nextStop]?.kind === 'return');
 
   return (
-    <div className="grid items-start gap-6 xl:grid-cols-[400px_minmax(0,1fr)]">
-      <div className="flex flex-col gap-5">
-        <Ledger board={board} />
-        {reviews.length > 0 && (
-          <Panel title="Bulk review">
-            <ul className="flex flex-col gap-3">
-              {reviews.map((r) => (
-                <li key={r.id} className="rounded-xl bg-marigold-50 p-3.5 ring-1 ring-marigold-300">
-                  <p className="font-semibold">
-                    {board.shelters.find((s) => s.id === r.shelterId)?.name}: {r.bulkReview!.from} → {r.bulkReview!.to}
-                  </p>
-                  <p className="mt-1 text-[14px] text-marigold-700">Call the receiving contact to confirm they’ll take {r.bulkReview!.to}. The remainder returns here; it is never broadcast to other shelters.</p>
-                  <ConfirmCall requestId={r.id} />
-                </li>
-              ))}
-            </ul>
-          </Panel>
-        )}
-      </div>
-
-      <div className="flex flex-col gap-5">
-        <Panel title="Check out to volunteers" action={<span className="text-[13px] text-muted">The hub counts stock; the app dispatches</span>}>
-          {outgoing.length === 0 ? (
-            <Empty icon={Warehouse} title="Nothing to load">
-              Accepted trips appear here with the exact count reserved for them.
-            </Empty>
-          ) : (
-            <div className="flex flex-col">
-              {outgoing.map((t, i) => (
-                <div key={t.id}>
-                  {i > 0 && <Stitch className="my-4" />}
-                  <CheckoutRow trip={t} board={board} />
-                </div>
-              ))}
+    <div className="mx-auto flex max-w-[880px] flex-col gap-6">
+      <h1 className="text-[28px] leading-tight font-bold">{actor?.name}</h1>
+      <Stock board={board} own={own} />
+      {asks.length > 0 && (
+        <Panel title="Hubs running low">
+          {asks.map((a, i) => (
+            <div key={a.id}>
+              {i > 0 && <Stitch className="my-4" />}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-[16px]">
+                  <b>{board.shelves.find((h) => h.hubId === a.hubId)?.name}</b> needs {blankets(a.quantity)}
+                </p>
+                <HubAsk ask={a} board={board} />
+              </div>
             </div>
-          )}
+          ))}
         </Panel>
+      )}
 
-        <Panel title="Check back in">
-          {returning.length === 0 ? (
-            <p className="text-[15px] text-muted">No vehicles heading back with stock. Unsent blankets only count as hub stock once you check them in here.</p>
-          ) : (
-            <div className="flex flex-col">
-              {returning.map((t, i) => (
-                <div key={t.id}>
-                  {i > 0 && <Stitch className="my-4" />}
-                  <CheckinRow trip={t} board={board} />
-                </div>
-              ))}
-            </div>
-          )}
-        </Panel>
-
-        {onRoad.length > 0 && (
-          <Panel title="On the road">
-            <ul className="flex flex-col gap-2.5">
-              {onRoad.map((t) => {
-                const v = board.volunteers.find((x) => x.id === t.volunteerId);
-                const next = t.stops[t.nextStop];
-                return (
-                  <li key={t.id} className="flex flex-wrap items-center justify-between gap-2 text-[15px]">
-                    <span className="flex items-center gap-2">
-                      <Truck className="size-4 text-frost-600" aria-hidden />
-                      <b>{v?.name}</b> carrying <span className="num font-bold">{t.custody}</span> → {board.places.find((p) => p.id === next.placeId)?.name}
-                    </span>
-                    <Tag tone="deep">Loaded {t.loadedAt ? clock(t.loadedAt) : ''}</Tag>
-                  </li>
-                );
-              })}
-            </ul>
-          </Panel>
+      <Panel title="Open requests" action={<span className="num text-[15px] font-bold text-muted">{open.length}</span>}>
+        {open.length === 0 ? (
+          <Empty icon={Inbox} title="No open requests">
+            New requests from shelters appear here.
+          </Empty>
+        ) : (
+          <ul className="flex flex-col">
+            {open.map((r, i) => (
+              <li key={r.id}>
+                {i > 0 && <Stitch className="my-5" />}
+                <OpenRequest r={r} board={board} own={own} hubId={servingHub(r)} />
+              </li>
+            ))}
+          </ul>
         )}
-      </div>
+      </Panel>
+
+      {returning.length > 0 && (
+        <Panel title="Coming back">
+          {returning.map((t, i) => (
+            <div key={`${t.id}:${t.custody}`}>
+              {i > 0 && <Stitch className="my-5" />}
+              <CheckIn trip={t} board={board} />
+            </div>
+          ))}
+        </Panel>
+      )}
     </div>
   );
 }
 
-function Ledger({ board }: { board: Board }) {
-  const inv = board.inventory;
-  const rows = [
-    { k: 'available', n: inv.free },
-    { k: 'held', n: inv.held },
-    { k: 'committed', n: inv.reserved },
-    { k: 'carrying', n: inv.onVehicles },
-    { k: 'delivered', n: inv.delivered },
-  ] as const;
-  const inv2 = board.invariant;
+const tripFor = (board: Board, r: BlanketRequest) => [...board.trips].reverse().find((t) => t.status !== 'COMPLETED' && t.status !== 'CANCELLED' && t.stops.some((s) => s.requestId === r.id));
+const arrival = (board: Board, t: Trip) => (t.progress >= 1 ? undefined : t.etaMinutes !== undefined ? `${clock(board.serverTime + t.etaMinutes * 60_000)} (${t.etaMinutes} min)` : 'on the way');
+
+function Stock({ board, own }: { board: Board; own: string }) {
+  const shelf = board.shelves.find((h) => h.hubId === own);
+  if (!shelf) return null;
   return (
-    <Panel title="Blanket ledger">
-      <dl className="flex flex-col">
-        {rows.map((r, i) => {
-          const look = stockLook[r.k];
-          return (
-            <div key={r.k}>
-              {i > 0 && <Stitch className="my-0.5" />}
-              <div className="flex items-center justify-between py-2.5">
-                <dt className="flex items-center gap-2.5 text-[15px]">
-                  <look.icon className={clsx('size-[18px]', look.tone === 'marigold' ? 'text-marigold-400' : look.tone === 'pine' ? 'text-pine-500' : 'text-frost-600')} aria-hidden />
-                  {look.label}
-                  {(r.k === 'held' || r.k === 'committed') && <span className="text-[12.5px] text-muted">· still at hub</span>}
-                </dt>
-                <dd className="num text-[24px] font-bold">{r.n}</dd>
-              </div>
-            </div>
-          );
-        })}
+    <div className="flex flex-col gap-4">
+      <Panel title="In stock">
+        <StockBar shelf={shelf} />
+        {api.askForStock && <Refill key={shelf.max - shelf.stock} shelf={shelf} board={board} />}
+        {!board.invariant.ok && (
+          <p className="mt-4 flex items-center gap-2 rounded-xl bg-berry-50 p-3 text-[14px] text-berry-700 ring-1 ring-berry-500/30">
+            <CircleAlert className="size-5 shrink-0" aria-hidden /> The counts don’t add up. Check the latest trips.
+          </p>
+        )}
+      </Panel>
+      <dl className="grid grid-cols-2 gap-4">
+        {[
+          { label: 'In transit', n: shelf.inTransit, tone: 'text-frost-700' },
+          { label: 'Delivered', n: shelf.delivered, tone: 'text-pine-700' },
+        ].map((c) => (
+          <Panel key={c.label} as="div" className="flex flex-col-reverse">
+            <dt className="mt-1.5 text-[14.5px] text-muted">{c.label}</dt>
+            <dd className={clsx('num text-[38px] leading-none font-bold', c.tone)}>{c.n}</dd>
+          </Panel>
+        ))}
       </dl>
-      <p className="mt-1 flex items-center gap-2 text-[14px] text-muted">
-        <RotateCcw className="size-4" aria-hidden /> {inv.returnedToday} checked back in today
-      </p>
-      <div className={clsx('mt-4 rounded-2xl p-3.5', inv2.ok ? 'bg-pine-50 ring-1 ring-pine-500/25' : 'bg-berry-50 ring-1 ring-berry-500/30')}>
-        <p className={clsx('flex items-center gap-2 font-semibold', inv2.ok ? 'text-pine-700' : 'text-berry-700')}>
-          {inv2.ok ? <CheckCircle2 className="size-5" aria-hidden /> : <CircleAlert className="size-5" aria-hidden />}
-          {inv2.ok ? 'Every blanket accounted for' : 'Counts do not add up'}
-        </p>
-        <p className="num mt-1 text-[14.5px]">
-          {inv2.hub} at hub + {inv2.onVehicles} on vehicles + {inv2.delivered} delivered = <b>{inv2.hub + inv2.onVehicles + inv2.delivered}</b> of {inv2.expected}
-        </p>
-      </div>
-    </Panel>
+    </div>
   );
 }
 
-function CheckoutRow({ trip, board }: { trip: Trip; board: Board }) {
+/** Asking for more: delivery hubs ask the main hub, the main hub asks donors. */
+function Refill({ shelf, board }: { shelf: Shelf; board: Board }) {
   const { run, pending } = useSession();
-  const [count, setCount] = useState(trip.reserved);
-  const [called, setCalled] = useState(false);
-  const v = board.volunteers.find((x) => x.id === trip.volunteerId);
-  const drops = trip.stops.filter((s) => s.kind === 'drop' && s.status === 'pending');
-  const reqs = drops.map((s) => board.requests.find((r) => r.id === s.requestId)).filter(Boolean);
-  const needsCall = reqs.some((r) => r!.bulk && !r!.bulkContactConfirmed);
-  const stale = reqs.find((r) => r!.status === 'NEEDS_RECONFIRM');
-  const atHub = trip.nextStop === 0 && trip.progress >= 1;
+  const space = shelf.max - shelf.stock;
+  const [count, setCount] = useState(space);
+  const [open, setOpen] = useState(isLow(shelf));
+  const ask = board.asks.find((a) => a.hubId === shelf.hubId);
+  if (ask)
+    return (
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-frost-50 p-3.5">
+        <p className="text-[15px]">
+          <b>{blankets(ask.quantity)}</b> asked for. {shelf.main ? 'Waiting for donors.' : 'Waiting for the main hub.'}
+        </p>
+        {shelf.main && (
+          <Button size="sm" icon={Check} busy={pending === `ask:${ask.id}`} onClick={() => run(`ask:${ask.id}`, (a) => api.answerAsk!(a, ask, 'approve'), { success: `${ask.quantity} added to stock` })}>
+            They’ve arrived
+          </Button>
+        )}
+      </div>
+    );
+  if (space <= 0) return null;
+  if (!open)
+    return (
+      <Button className="mt-4" size="sm" variant="secondary" icon={PackagePlus} onClick={() => setOpen(true)}>
+        Ask for blankets
+      </Button>
+    );
+  return (
+    <div className="mt-4 grid items-end gap-3 rounded-2xl bg-frost-50 p-4 sm:grid-cols-[minmax(0,220px)_auto]">
+      <Stepper label={shelf.main ? 'Ask donors for' : 'Ask the main hub for'} value={count} onChange={setCount} min={1} max={space} />
+      <Button className="justify-self-start" icon={PackagePlus} busy={pending === 'askForStock'} onClick={() => run('askForStock', (a, key) => api.askForStock!(a, count, { idempotencyKey: key }), { success: `Asked for ${count}`, intent: `askStock:${shelf.hubId}:${count}` })}>
+        Ask for {count}
+      </Button>
+    </div>
+  );
+}
+
+/** Main hub only: delivery hubs that are running low. */
+export function HubAsk({ ask, board, size }: { ask: StockAsk; board: Board; size?: 'sm' }) {
+  const { run, pending } = useSession();
+  const name = board.shelves.find((h) => h.hubId === ask.hubId)?.name;
+  return (
+    <div className="flex flex-wrap gap-2">
+      <Button size={size} icon={Truck} busy={pending === `ask:${ask.id}`} onClick={() => run(`ask:${ask.id}`, (a) => api.answerAsk!(a, ask, 'approve'), { success: `${ask.quantity} sent to ${name}` })}>
+        Send {ask.quantity}
+      </Button>
+      <Button size={size} variant="secondary" busy={pending === `no:${ask.id}`} onClick={() => run(`no:${ask.id}`, (a) => api.answerAsk!(a, ask, 'decline'), { success: 'Declined' })}>
+        Not now
+      </Button>
+    </div>
+  );
+}
+
+function OpenRequest({ r, board, own, hubId }: { r: BlanketRequest; board: Board; own: string; hubId: string }) {
+  const trip = tripFor(board, r);
+  const who = board.volunteers.find((v) => v.id === trip?.volunteerId);
+  const offer = board.offers.find((o): o is JobOffer => o.kind === 'job' && o.status === 'PENDING' && o.requestId === r.id);
+  const asked = board.volunteers.find((v) => v.id === offer?.volunteerId);
+  const shelter = board.shelters.find((s) => s.id === r.shelterId)?.name;
+  const free = board.network?.find((h) => h.hubId === hubId)?.free ?? board.inventory.free;
+  const eta = trip && arrival(board, trip);
+  const ourTrip = trip && trip.hubId === own;
 
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="text-[17px]">
-            <b>{v?.name}</b> → {drops.map((s) => board.places.find((p) => p.id === s.placeId)?.name).join(', ')}
+          <p className="text-[18px] font-bold">
+            {shelter} <span className="font-normal text-muted">· {blankets(r.quantity)}</span>
           </p>
-          <p className="num text-[14.5px] text-muted">
-            Reserved {trip.reserved} = {trip.core} for shelters + {trip.buffer} spare
+          <p className="text-[14px] text-muted">
+            Needed by {clock(r.window.end)}
+            {hubId !== own && ` · handled by ${board.places.find((p) => p.id === hubId)?.name}`}
           </p>
         </div>
-        <Tag tone={atHub ? 'deep' : 'frost'}>{atHub ? 'At the hub' : trip.progress > 0 ? 'Halfway here' : 'On the way here'}</Tag>
+        <span className="flex flex-wrap gap-2">
+          {r.urgent && <Tag tone="berry" icon={TriangleAlert}>Urgent</Tag>}
+          {r.restockFor && <Tag tone="frost" icon={HandHeart}>Restock, goes first</Tag>}
+          <RequestTag r={r} />
+        </span>
       </div>
-      {stale && <p className="rounded-xl bg-berry-50 p-3 text-[14px] text-berry-700 ring-1 ring-berry-500/30">Waiting for {board.shelters.find((s) => s.id === stale.shelterId)?.name} to reconfirm before anything is loaded.</p>}
-      {needsCall && (
-        <div className="rounded-xl bg-marigold-50 p-3.5 ring-1 ring-marigold-300">
-          <Checkbox checked={called} onChange={setCalled}>
-            <span className="flex items-center gap-1.5">
-              <PhoneCall className="size-4" aria-hidden /> I called the receiving contact and they confirmed this bulk load.
-            </span>
-          </Checkbox>
-        </div>
+
+      {offer && (
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[15px]">
+          Waiting for <b>{asked?.name}</b> to accept <Deadline until={offer.expiresAt} label="left" />
+        </p>
+      )}
+      {r.needsDispatch && <Approve r={r} />}
+      {r.status === 'QUEUED' && !r.needsDispatch && <p className="text-[15px] text-muted">{free < r.quantity - r.delivered ? `Not enough stock: ${free} free, ${r.quantity - r.delivered} needed.` : 'No volunteer is free yet. This keeps trying.'}</p>}
+
+      {trip && who && (
+        <p className="flex flex-wrap items-center gap-x-2 text-[15px]">
+          <Truck className="size-[18px] text-frost-600" aria-hidden />
+          <b>{who.name}</b>
+          <span className="text-muted">
+            {trip.status === 'RESERVED' ? (eta ? `arrives here at ${eta}` : 'is at the hub') : r.status === 'IN_TRANSIT' ? (eta ? `arrives at ${board.places.find((p) => p.id === trip.stops[trip.nextStop]?.placeId)?.name} at ${eta}` : `is at ${board.places.find((p) => p.id === trip.stops[trip.nextStop]?.placeId)?.name}`) : ''}
+          </span>
+        </p>
+      )}
+      {trip?.status === 'RESERVED' && r.quantity - r.delivered > trip.core && (
+        <p className="text-[14px] text-marigold-700">
+          {who?.name} takes {trip.core} of {r.quantity - r.delivered}. {shelter} needs a new request for the rest.
+        </p>
+      )}
+      {ourTrip && trip.status === 'RESERVED' && <PickUp key={`${trip.id}:${trip.core}`} trip={trip} r={r} name={who?.name ?? 'the volunteer'} shelter={shelter ?? 'the shelter'} />}
+    </div>
+  );
+}
+
+/** Nobody is asked to drive until the hub says yes. */
+export function Approve({ r, size }: { r: BlanketRequest; size?: 'sm' }) {
+  const { run, pending } = useSession();
+  return (
+    <Button className="justify-self-start self-start" size={size} icon={Check} busy={pending === `approve:${r.id}`} onClick={() => run(`approve:${r.id}`, (a) => api.startDispatch!(a, r.id), { success: 'Approved. Finding a driver.' })}>
+      Approve
+    </Button>
+  );
+}
+
+/** The hub's decision: how many leave with this volunteer. */
+function PickUp({ trip, r, name, shelter }: { trip: Trip; r: BlanketRequest; name: string; shelter: string }) {
+  const { run, pending } = useSession();
+  const aws = api.mode === 'aws';
+  const [count, setCount] = useState(aws ? trip.core : trip.reserved);
+  const [called, setCalled] = useState(false);
+  const needsCall = r.bulk && !r.bulkContactConfirmed;
+  const stale = r.status === 'NEEDS_RECONFIRM';
+  const here = aws || trip.progress >= 1;
+
+  return (
+    <div className="flex flex-col gap-3 rounded-2xl bg-frost-50 p-4">
+      {stale && <p className="text-[14px] text-berry-700">{shelter} has to confirm again before anything is loaded.</p>}
+      {needsCall && aws && <p className="text-[14px] text-marigold-700">A load of 100 or more needs a phone call. Waiting for {shelter} to record it.</p>}
+      {needsCall && !aws && (
+        <Checkbox checked={called} onChange={setCalled}>
+          <span className="flex items-center gap-1.5">
+            <PhoneCall className="size-4" aria-hidden /> I called {shelter} and they confirmed this load.
+          </span>
+        </Checkbox>
       )}
       <div className="grid items-end gap-3 sm:grid-cols-[minmax(0,220px)_auto]">
-        <Stepper label="Counted out" value={count} onChange={setCount} min={trip.core} max={trip.reserved} />
+        <Stepper label="Blankets to hand over" value={count} onChange={setCount} min={trip.core} max={trip.core + trip.buffer} />
         <Button
           className="justify-self-start"
           icon={Truck}
-          disabled={!atHub || (needsCall && !called) || !!stale}
+          disabled={!here || stale || (needsCall && (aws || !called))}
           busy={pending === `checkout:${trip.id}`}
           onClick={() =>
             run(`checkout:${trip.id}`, (a, key) => api.checkout(a, { tripId: trip.id, quantity: count, expectedRouteRevision: trip.routeRevision, bulkContactConfirmed: called }, { idempotencyKey: key }), {
-              success: `${count} checked out to ${v?.name}`,
+              success: `${count} handed to ${name}`,
               intent: `checkout:${trip.id}:${count}:${trip.routeRevision}`,
             })
           }
         >
-          Check out {count}
+          Approve pick-up
         </Button>
       </div>
-      {!atHub && <p className="text-[13.5px] text-muted">You can load once {v?.name} arrives. Stock stays reserved on the shelf until then.</p>}
+      {trip.buffer > 0 && <p className="text-[13.5px] text-muted">Up to {trip.buffer} extra allowed.</p>}
     </div>
   );
 }
 
-function CheckinRow({ trip, board }: { trip: Trip; board: Board }) {
+function CheckIn({ trip, board }: { trip: Trip; board: Board }) {
   const { run, pending } = useSession();
   const [count, setCount] = useState(trip.custody);
-  const v = board.volunteers.find((x) => x.id === trip.volunteerId);
-  const arrived = trip.progress >= 1;
+  const name = board.volunteers.find((v) => v.id === trip.volunteerId)?.name;
+  const eta = arrival(board, trip);
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <p className="text-[17px]">
-          <b>{v?.name}</b> returning with <span className="num font-bold">{trip.custody}</span> unsent
+        <p className="text-[16px]">
+          <b>{name}</b> with {blankets(trip.custody)}
         </p>
-        <Tag tone={arrived ? 'deep' : 'frost'}>{arrived ? 'At the hub' : 'On the way back'}</Tag>
+        <Tag tone={eta ? 'frost' : 'deep'}>{eta ? `Arrives ${eta}` : 'At the hub'}</Tag>
       </div>
       <div className="grid items-end gap-3 sm:grid-cols-[minmax(0,220px)_auto]">
-        <Stepper label="Counted in" value={count} onChange={setCount} min={0} max={trip.custody} />
+        <Stepper label="Blankets returned" value={count} onChange={setCount} min={0} max={trip.custody} />
         <Button
           className="justify-self-start"
           icon={RotateCcw}
-          disabled={!arrived}
+          disabled={api.mode === 'mock' && trip.progress < 1}
           busy={pending === `checkin:${trip.id}`}
-          onClick={() => run(`checkin:${trip.id}`, (a, key) => api.checkin(a, { tripId: trip.id, quantity: count }, { idempotencyKey: key }), { success: `${count} back on the shelf`, intent: `checkin:${trip.id}:${count}` })}
+          onClick={() => run(`checkin:${trip.id}`, (a, key) => api.checkin(a, { tripId: trip.id, quantity: count }, { idempotencyKey: key }), { success: `${count} back in stock`, intent: `checkin:${trip.id}:${count}` })}
         >
-          Check in {count}
+          Add back to stock
         </Button>
       </div>
-      {count !== trip.custody && <p className="text-[13.5px] text-berry-700">The vehicle should hold {trip.custody}. A different count is rejected so nothing goes missing silently.</p>}
+      {count !== trip.custody && <p className="text-[13.5px] text-berry-700">{name} should have {trip.custody}. A different count won’t be accepted.</p>}
     </div>
-  );
-}
-
-function ConfirmCall({ requestId }: { requestId: string }) {
-  const { run, pending } = useSession();
-  return (
-    <Button className="mt-3" size="sm" variant="secondary" icon={PhoneCall} busy={pending === `call:${requestId}`} onClick={() => run(`call:${requestId}`, (a, key) => api.confirmBulkContact(a, requestId, { idempotencyKey: key }), { success: 'Recorded: receiving contact confirmed' })}>
-      Contact confirmed
-    </Button>
   );
 }

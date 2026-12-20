@@ -9,9 +9,9 @@ CENTER = (28.681, 77.204)
 HUBS = [(10, 10), (5, 13), (14, 14), (12, 5)]
 SHELTERS = [(9, 9), (10, 12), (3, 12), (5, 16), (7, 14), (16, 14), (11, 3), (15, 5)]
 PROFILES = [
-    ("Asha", 30, 0, 0, 0), ("Kabir", 30, 1, 1, 0),
-    ("Meera", 60, 0, 0, 0), ("Ravi", 35, 2, 0, 12),
-    ("Dev", 8, 0, 0, 0), ("Zoya", 150, 0, 0, 0),
+    ("Asha", 100, 0, 0, 0), ("Kabir", 100, 1, 1, 0),
+    ("Meera", 200, 0, 0, 0), ("Ravi", 120, 2, 0, 12),
+    ("Dev", 40, 0, 0, 0), ("Zoya", 300, 0, 0, 0),
 ]
 
 
@@ -25,7 +25,8 @@ def site(point):
 def make_demo(seed=20261220):
     rng = random.Random(seed)
     hubs = [dict(hubId="hub-" + chr(97+i), name=name, hubType="central" if i == 0 else "subhub",
-                 network="delhi-v1", available=180 if i == 0 else 40, **site(point))
+                 network="delhi-v1", available=500 if i == 0 else 100,
+                 maxStock=500 if i == 0 else 100, **site(point))
             for i, (point, name) in enumerate(zip(HUBS, ["Kamla Nagar", "Northwest desk", "Northeast desk", "South desk"]))]
     shelters = []
     for i, point in enumerate(SHELTERS):

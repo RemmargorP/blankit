@@ -15,7 +15,7 @@ The SAM template defines an HTTP API, a Python 3.13 request Lambda, a Lambda aut
 
 Use the development API base URL from the stack's `ApiUrl` output. Send the person's private demo code as `Authorization: Bearer <code>`, and `Content-Type: application/json` for JSON bodies. The authorizer looks up a hashed code and the backend derives the role and entity ID from that identity. Missing or invalid authorization is rejected.
 
-The frontend can validate a typed login code by calling `GET /board`. The response includes `actor.role`, `actor.entityId`, `serverTime` (Unix milliseconds), and the `hubs`, `shelters`, `volunteers`, `requests`, `trips`, and `offers` arrays. See [an example board](demo/board.example.json). The catalogs include all 25 demo locations, and request, trip and offer details are scoped to the calling actor. IDs use the existing backend field names. Request dates use ISO 8601, and offer `expiresAt` uses Unix seconds (multiply by 1000 for a JavaScript countdown).
+The frontend can validate a typed login code by calling `GET /board`. The response includes `actor.role`, `actor.entityId`, `serverTime` (Unix milliseconds), and the `hubs`, `shelters`, `volunteers`, `requests`, `trips`, and `offers` arrays. See [an example board](demo/board.example.json). The catalogs include all 22 Delhi demo locations, and request, trip and offer details are scoped to the calling actor. IDs use the existing backend field names. Request dates use ISO 8601, and offer `expiresAt` uses Unix seconds (multiply by 1000 for a JavaScript countdown).
 
 Use runtime login input. Keep demo codes out of the repository, frontend build variables and shared screenshots.
 
@@ -37,7 +37,16 @@ CORS permits the development UI at `http://localhost:5173`. Set the stack parame
 | `POST /requests` | Create a shelter request and calculate its current shortage. Returns `201` for creation, `200` for a retry of the original submission, and `409` if that UUID is reused with different data. |
 | `GET /requests/{requestId}` | Read the stored request, shortage, status, and version. Returns `404` if the UUID is unknown. |
 | `POST /requests/{requestId}/dispatch` | Reserve the full shortage using a hub and volunteer selected by the caller. See [Step 4](#step-4-demo-data-and-manual-reservation). |
-| `POST /requests/{requestId}/auto-dispatch` | Find an eligible hub and volunteer, hold stock and offer a job for three minutes. Shelter only. |
+| `POST /demo/reset` | Restore all 22 nodes to the starting Delhi seed, clearing simulation state. Central hub or admin only. |
+| `POST /central/stock` | Record a receipt or transfer stock from Kamla Nagar to a subhub. Central hub only. |
+| `POST /requests/{requestId}/auto-dispatch` | Approve a request: find an eligible hub and volunteer, hold stock and offer a job for three minutes. The serving hub, the main hub or the shelter. |
+| `POST /volunteers/me/end-rest` | Volunteer ends their 15-minute rest early. |
+| `POST /trips/{tripId}/advance` | Simulated driving: skip to halfway, then to the next stop. Assigned volunteer only. |
+| `PATCH /requests/{requestId}` with `urgent: true` | Ask shelters within 10 minutes to share blankets with a delivery on the road. They see it in `GET /surplus` under `urgent`. |
+| `POST /urgent/{tripId}/help` | A nearby shelter promises some of its own blankets (`helpId`, `quantity`). |
+| `POST /trips/{tripId}/collect` | The driver collects them (`operationId`, `helpId`, `quantity`). The shelter that helped gets a priority request for the same number. |
+| `POST /stock-asks` | A hub asks for more blankets (`askId`, `quantity`). |
+| `POST /stock-asks/{askId}/approve` / `decline` | The main hub answers (`hubId`). Approving its own request records a donation. |
 | `POST /trips/{tripId}/accept` / `decline` | Assigned volunteer accepts or declines a dispatch job. |
 | `GET /surplus` | Shelter discovers available spare blankets and added minutes. |
 | `POST /surplus/{tripId}/claim` | Shelter claims spare blankets and creates its request and detour offer together. |
@@ -75,9 +84,9 @@ This example produces a shortage of 20.
 
 ## Step 4. Demo data and manual reservation
 
-[`demo/fixtures.json`](demo/fixtures.json) defines **7 pickup hubs, 12 shelters, and 6 volunteers**. Locations use a simulated grid. Shelter opening and closing times use `Asia/Kolkata`. Each shelter request still supplies its date, deadline, and receiving window.
+[`demo/fixtures.json`](demo/fixtures.json) defines **4 hubs, 8 shelters, and 10 volunteers**. Kamla Nagar is the central hub; all sites have simulated Delhi coordinates and service zones. Shelter opening and closing times use `Asia/Kolkata`. Each shelter request still supplies its date, deadline, and receiving window.
 
-Run `python demo/travel_times.py` to print the simulated travel-time matrix, in minutes, for all 25 locations. Each grid unit adds two minutes. For example, `hub-a` is two minutes from `shelter-a` and has 12 blankets. `hub-b` is eight minutes away and has 24 blankets.
+Run `python demo/travel_times.py` to print the simulated travel-time matrix for all 22 locations. Each grid unit adds one minute. Kamla Nagar starts with 180 available blankets and the other hubs each have 40.
 
 To load the demo into a running DynamoDB Local instance, run `python scripts/seed_demo.py`. The script defaults to port 8000 and creates `blanket-run-local` if needed. Reruns insert missing records while preserving existing balances and assignments. The local test suite loads the same fixtures into its own in-memory table.
 
@@ -95,13 +104,13 @@ Track each blanket in one stock bucket at a time. Assignment moves it from hub a
 Create a request with the intake endpoint, then send a JSON body like this to `POST /requests/{requestId}/dispatch`.
 
 ```json
-{"hubId": "hub-b", "volunteerId": "volunteer-a"}
+{"hubId": "hub-a", "volunteerId": "volunteer-a"}
 ```
 
-For the 20-blanket example, this creates a trip for 20 blankets, moves `hub-b` from 24 available to 4 available and 20 reserved, marks `volunteer-a` busy, and updates the request to `assigned`. The operation commits all four records in one DynamoDB transaction. The trip response contains `tripId`, `requestId`, `shelterId`, `hubId`, `volunteerId`, `reservedQuantity`, and `status` (`reserved`).
+For the 20-blanket example, this creates a trip for 20 blankets, moves `hub-a` from 180 available to 160 available and 20 reserved, marks `volunteer-a` busy, and updates the request to `assigned`. The operation commits all four records in one DynamoDB transaction. The trip response contains `tripId`, `requestId`, `shelterId`, `hubId`, `volunteerId`, `reservedQuantity`, and `status` (`reserved`).
 
 - `201` creates the trip. `200` returns the same trip when the request, hub, and volunteer match an existing reservation.
-- `409` indicates an existing different assignment, a request with no shortage, or a selection that cannot be reserved. For example, `hub-a` has 12 blankets, so it cannot cover the 20-blanket request.
+- `409` indicates an existing different assignment, a request with no shortage, or a selection that cannot be reserved. For example, `shelter-a` belongs to Kamla Nagar, so dispatch from a different service hub is rejected.
 - `400` indicates invalid input. `404` indicates an unknown request.
 
 The request lookup includes the assigned IDs and updated version after reservation. This endpoint supports an explicit manual assignment. Dispatch checks travel from volunteer to hub to shelter against the receiving window and deadline, and returns `409` if arrival is too late.
@@ -114,9 +123,9 @@ Send this shape to each movement route. Generate a new UUID for each physical mo
 {"operationId": "86aa3a05-94d9-4b37-8991-bb40907d2bf1", "quantity": 21}
 ```
 
-1. **Pickup.** For the 20-blanket reservation at `hub-b`, record a pickup of 21. The backend uses the latest request shortage and permits up to 5% of the planned load in spares, rounded down and capped at 10, subject to hub stock and volunteer capacity. Pickup clears the reserved stock for the trip and sets its status to `out_for_delivery`.
+1. **Pickup.** For the 20-blanket reservation at `hub-a`, record a pickup of 21. The backend uses the latest request shortage and permits up to 5% of the planned load in spares, rounded down and capped at 10, subject to hub stock and volunteer capacity. Pickup clears the reserved stock for the trip and sets its status to `out_for_delivery`.
 2. **Drop-off.** Record 20 delivered to the assigned shelter. For split drop-offs at that shelter, submit each count with its own operation ID. Delivery reduces the request's remaining shortage and the trip's on-board count.
-3. **Hub check-in.** Record the one remaining blanket returned to `hub-b`. The reported count must equal the on-board count. A call with quantity 0 closes a trip that returned empty. Check-in sets the trip to `completed`, frees the volunteer, and starts a 15-minute cooldown after every second completed trip. Requests with an outstanding shortage after check-in are marked `delivery_incomplete` for follow-up.
+3. **Hub check-in.** Record the one remaining blanket returned to `hub-a`. The reported count must equal the on-board count. A call with quantity 0 closes a trip that returned empty. Check-in sets the trip to `completed`, frees the volunteer, and starts a 15-minute cooldown after every second completed trip. Requests with an outstanding shortage after check-in are marked `delivery_incomplete` for follow-up.
 
 Each movement returns HTTP `200` with the trip as recorded by that operation. A repeat with the same operation ID and quantity returns the same response. Use the trip lookup to fetch the latest state. Invalid input returns `400`, unknown trips return `404`, and invalid transitions, overcounts, or conflicting retries return `409`.
 
@@ -190,7 +199,7 @@ sam deploy --template-file template.yaml --stack-name blanket-run-dev \
   --region "$AWS_REGION" --resolve-s3 --capabilities CAPABILITY_IAM --confirm-changeset
 ```
 
-Review the CloudFormation change set before confirming. For the existing development stack, only apply an in-place update that preserves the API, stage, table, and their outputs. The Lambda uses the SDK included in its Python runtime. [SAM deploy options](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/sam-cli-command-reference-sam-deploy.html) · [Lambda Python runtime dependencies](https://docs.aws.amazon.com/lambda/latest/dg/python-package.html)
+Review the CloudFormation change set before confirming. For the existing development stack, only apply routine in-place updates that preserve the API, stage, Delhi table, and their outputs. The Lambda uses the SDK included in its Python runtime. [SAM deploy options](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/sam-cli-command-reference-sam-deploy.html) · [Lambda Python runtime dependencies](https://docs.aws.amazon.com/lambda/latest/dg/python-package.html)
 
 4. After deployment, create or reuse a private codes file outside the repository and verify the seeded demo and live routes. Replace `YOUR_DEV_ACCOUNT_ID` with the intended account ID:
 
@@ -198,4 +207,19 @@ Review the CloudFormation change set before confirming. For the existing develop
 python3 -m scripts.verify_release --account YOUR_DEV_ACCOUNT_ID --codes-file "$HOME/blankit-demo-codes.json"
 ```
 
-The release check seeds the 25 demo records, provisions hashed login records, creates isolated synthetic test data and verifies browser authorization, the board, CORS, the normal trip, detour acceptance and scheduled expiry. It takes several minutes. Share the API base URL and relevant demo login codes privately with the frontend developer.
+The release check seeds the 22 Delhi demo records, provisions hashed login records, creates isolated synthetic test data and verifies browser authorization, the board, CORS, the normal trip, detour acceptance and scheduled expiry. It takes several minutes. Share the API base URL and relevant demo login codes privately with the frontend developer.
+
+
+## Demo reset and administrator login
+
+One application admin code can act as any of the 22 existing demo identities. Send it as a bearer code and optionally include `X-Act-As: role/entityId` (for example `volunteer/volunteer-a`, `shelter/shelter-a`, or `hub/hub-b`). Without that header the admin acts as Kamla Nagar. `GET /board` returns `actor.admin: true` for admin sessions. All ordinary role permissions continue to apply to the selected identity; ordinary codes ignore the X-Act-As header.
+
+Call `POST /demo/reset` with `{"confirm": true}` using the admin code (any selected actor) or the Kamla Nagar hub code. The response contains `{"reset": true, "recordsCleared": n, "recordsRestored": 22}`. Reset clears the shared demo's requests, trips, offers, scheduled expiry records, stock receipts, and activity. It restores hub balances, shelter settings, volunteer profiles, positions, shifts, daily trip counts and cooldowns from the same Delhi catalog used for seeding. All actor credentials and the admin credential survive. Reset is shared by all clients; the UI should confirm and refresh after success, and retry after HTTP 409 when the backend is busy. The API and scheduler serialize with reset. A timed-out reset can be retried using the same endpoint.
+
+Provision the application admin privately in CloudShell:
+
+```bash
+python3 -m scripts.demo_admin --account 566294575294 --codes-file "$HOME/blankit-admin-code.json"
+```
+
+The code is stored only as a hash in DynamoDB. Share it privately with the frontend teammate and judges. It authorizes the demo application on AWS; infrastructure console access uses individual AWS identities.

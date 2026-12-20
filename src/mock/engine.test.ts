@@ -229,7 +229,7 @@ describe('Workflow B: surplus during a trip', () => {
     e.submitRequest(shA, { requestId, draft: draft(40), confirm: true }, { idempotencyKey: key(), expectedVersion: cur.version });
     const reqs = e.board(shA).requests;
     expect(reqs.find((r) => r.id === requestId)!.committed).toBe(30);
-    expect(reqs.filter((r) => r.id !== requestId && r.status !== 'CANCELLED').map((r) => r.quantity)).toEqual([10]);
+    expect(reqs.filter((r) => r.id !== requestId && r.status !== 'CANCELLED').map((r) => [r.quantity, r.netNeed])).toEqual([[10, 10]]);
     invariantOk(e);
   });
 });

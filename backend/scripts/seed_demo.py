@@ -6,6 +6,9 @@ from pathlib import Path
 
 import boto3
 
+from src.demo_reset import starting_records
+from src.trips import now_epoch
+
 
 FIXTURES = Path(__file__).resolve().parents[1] / "demo" / "fixtures.json"
 
@@ -17,23 +20,7 @@ def seed_demo(table, fixture_path=FIXTURES, scenario_seed=None):
     if scenario_seed is not None:
         from demo.delhi import make_demo
         fixtures = make_demo(scenario_seed)
-    from datetime import datetime, timezone, timedelta
-    now = datetime.now(timezone.utc)
-    day = (now + timedelta(hours=5, minutes=30)).date().isoformat()
-    records = [
-        dict(hub, pk=f"HUB#{hub['hubId']}", sk="STOCK", reserved=0,
-             travelMinutesPerGridUnit=fixtures["travelMinutesPerGridUnit"])
-        for hub in fixtures["hubs"]
-    ]
-    records.extend(
-        dict(shelter, pk=f"SHELTER#{shelter['shelterId']}", sk="METADATA", timeZone="Asia/Kolkata")
-        for shelter in fixtures["shelters"]
-    )
-    records.extend(
-        dict(volunteer, pk=f"VOLUNTEER#{volunteer['volunteerId']}", sk="METADATA", consecutiveTrips=volunteer.get("consecutiveTrips", 0),
-             tripsTodayDate=day, cooldownUntil=int(now.timestamp()) + 60 * volunteer["cooldownMinutesLeft"] if volunteer.get("cooldownMinutesLeft") else 0)
-        for volunteer in fixtures["volunteers"]
-    )
+    records = starting_records(fixtures, now_epoch())
     if fixtures.get("city") == "Delhi":
         marker = {"pk": "NETWORK#delhi", "sk": "METADATA"}
         current = table.get_item(Key=marker, ConsistentRead=True).get("Item")

@@ -1,120 +1,100 @@
 import { clsx } from 'clsx';
 import { motion } from 'motion/react';
-import { ArrowRight, Check, Clock3, Coffee, Gift, MapPin, Navigation, PackageCheck, Power, RotateCcw, Route, Truck, Warehouse, X } from 'lucide-react';
+import { ArrowRight, Check, Clock3, Coffee, Gift, HandHeart, MapPin, Navigation, PackageCheck, Power, RotateCcw, Route, Truck, Warehouse, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api, type Board, type DetourOffer, type JobOffer, type Trip, type TripStop, type Volunteer } from '../api';
-import { WhyList } from '../components/bits';
-import { QuiltMap } from '../components/QuiltMap';
-import { Button, Count, Countdown, Empty, Panel, Stepper, Stitch, Tag } from '../components/ui';
+import { RouteMap } from '../components/RouteMap';
+import { Button, Count, Countdown, Empty, Panel, StatusDot, Stepper, Tag } from '../components/ui';
 import { blankets, clock, mmss } from '../lib/format';
-import { volunteerLook } from '../lib/states';
 import { useNow, useSession } from '../state/session';
 
 export function VolunteerView() {
   const { board, actor } = useSession();
+  const job = board?.offers.find((o): o is JobOffer => o.kind === 'job' && o.status === 'PENDING');
+  const detour = board?.offers.find((o): o is DetourOffer => o.kind === 'detour' && o.status === 'PENDING');
+  // Ring the phone when a job comes in.
+  const ringing = job?.id ?? detour?.id;
+  useEffect(() => {
+    if (ringing) navigator.vibrate?.([300, 150, 300, 150, 300]);
+  }, [ringing]);
   if (!board || !actor?.volunteerId) return <div className="h-96 animate-pulse rounded-[var(--radius-quilt)] bg-white/70" />;
   const me = board.volunteers.find((v) => v.id === actor.volunteerId)!;
-  const job = board.offers.find((o): o is JobOffer => o.kind === 'job' && o.status === 'PENDING');
-  const detour = board.offers.find((o): o is DetourOffer => o.kind === 'detour' && o.status === 'PENDING');
   const trip = board.trips.find((t) => t.id === me.activeTripId);
   const lastJob = [...board.offers].reverse().find((o) => o.kind === 'job' && o.status !== 'PENDING' && o.status !== 'ACCEPTED');
 
+  const place = (id: string) => board.places.find((p) => p.id === id);
+  // A map only when there is somewhere to go: the job on offer, or the stops still ahead.
+  const ahead = trip ? trip.stops.slice(trip.nextStop).filter((x) => x.status === 'pending') : [];
+  const stops = (
+    trip ? (detour ? [...ahead.filter((x) => x.kind !== 'return').map((x) => place(x.placeId)), place(detour.shelterId) ?? place(board.shelters.find((x) => x.id === detour.shelterId)?.placeId ?? ''), place(trip.hubId)] : ahead.map((x) => place(x.placeId))) : job ? [place(job.hubId), place(board.shelters.find((x) => x.id === job.shelterId)?.placeId ?? '')] : []
+  ).filter((p) => p !== undefined);
+
+  const driving = !!trip && !!api.advance && trip.progress < 1 && stops.length > 0;
+
   return (
-    <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,460px)_minmax(0,1fr)]">
+    <div className={clsx('grid items-start gap-6', stops.length ? 'lg:grid-cols-[minmax(0,460px)_minmax(0,1fr)]' : 'mx-auto max-w-[560px]')}>
       <div className="flex min-w-0 flex-col gap-5">
         {detour && trip && <DetourOfferCard offer={detour} trip={trip} board={board} />}
         {job && <JobOfferCard offer={job} board={board} />}
-        <ShiftCard me={me} board={board} />
+        <ShiftCard me={me} />
         {trip ? (
           <TripCard trip={trip} board={board} />
         ) : (
           !job && (
-            <Empty icon={Navigation} title={me.state === 'cooldown' ? 'Take a break' : me.onShift ? 'Waiting for a job' : 'You’re off shift'}>
-              {me.state === 'cooldown'
-                ? 'You’ve done two trips back to back. Jobs start coming again when your rest ends. Nobody can skip this, even when the queue is long.'
-                : me.onShift
-                  ? 'Jobs are offered to one volunteer at a time. When one comes, you’ll have a short time to accept.'
-                  : 'Go on shift to receive jobs.'}
+            <Empty icon={Navigation} title={me.state === 'cooldown' ? 'Take a break' : me.onShift ? 'Waiting for a job' : 'You’re offline'}>
+              {me.state === 'cooldown' ? 'Jobs start again when your rest ends.' : me.onShift ? 'New jobs appear here.' : 'Go online to receive jobs.'}
               {lastJob && <span className="mt-2 block">Last offer: {lastJob.status.toLowerCase()} at {clock(lastJob.resolvedAt ?? lastJob.issuedAt)}.</span>}
             </Empty>
           )
         )}
       </div>
 
-      <Panel padded={false} className="overflow-hidden lg:sticky lg:top-4">
-        <div className="flex items-center justify-between px-5 pt-4 pb-3">
-          <div>
-            <h2 className="text-[19px] font-bold">{trip ? 'Your route' : 'Where you are'}</h2>
-            <p className="text-[13.5px] text-muted">Simulated position · no live GPS</p>
-          </div>
-          {trip && <Tag tone="frost">Route r{trip.routeRevision}</Tag>}
-        </div>
-        <QuiltMap board={board} focusVolunteerId={me.id} className="aspect-[4/3] w-full" view={[230, 140, 720, 540]} />
-      </Panel>
+      {stops.length > 0 && (
+        <Panel padded={false} className={clsx('overflow-hidden lg:sticky lg:top-4', driving && 'max-lg:order-first')}>
+          <h2 className="px-5 pt-4 pb-3 text-[19px] font-bold">Your route</h2>
+          {driving && <Drive trip={trip!} to={stops[0].name} />}
+          <RouteMap board={board} from={me.position} legFrom={trip?.legFrom} progress={trip?.progress} stops={stops} pending={!!job || !!detour} />
+        </Panel>
+      )}
     </div>
   );
 }
 
 /* ------------------------------------------------------------------ */
 
-function ShiftCard({ me, board }: { me: Volunteer; board: Board }) {
+function ShiftCard({ me }: { me: Volunteer }) {
   const { run, pending } = useSession();
   const now = useNow(1000);
-  const look = volunteerLook[me.state];
   const resting = me.state === 'cooldown' && me.cooldownUntil;
+  const busy = !!me.activeTripId || !!me.pendingOfferId;
   return (
     <Panel>
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-[30px] leading-none font-extrabold">Hi, {me.name}</h1>
-          <p className="mt-2 text-[15px] text-muted">
-            Carries up to <span className="num font-bold text-ink">{me.capacity}</span> · {me.tripsToday} trip{me.tripsToday === 1 ? '' : 's'} today
+          <h1 className="flex items-center gap-3 text-[26px] leading-tight font-bold">
+            {me.name} <StatusDot online={me.onShift} />
+          </h1>
+          <p className="mt-1 text-[14.5px] text-muted">
+            Carries up to {me.capacity} · {me.tripsToday} trip{me.tripsToday === 1 ? '' : 's'} today
           </p>
         </div>
-        <Tag tone={look.tone} icon={look.icon} line={look.line}>
-          {look.label}
-        </Tag>
-      </div>
-      <Stitch className="my-4" />
-      {resting ? (
-        <div className="flex items-center justify-between gap-3">
-          <p className="flex items-center gap-2 text-[15px]">
-            <Coffee className="size-5 text-frost-500" aria-hidden />
-            Resting until <b className="num">{clock(me.cooldownUntil!)}</b>
-          </p>
-          <span className="num text-[26px] font-bold text-frost-800">{mmss(me.cooldownUntil! - now)}</span>
-        </div>
-      ) : (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <PairMeter me={me} cooldown={board.config.cooldownMinutes} />
-          <Button
-            variant={me.onShift ? 'secondary' : 'primary'}
-            size="sm"
-            icon={Power}
-            disabled={!!me.activeTripId || !!me.pendingOfferId}
-            busy={pending === 'setShift'}
-            onClick={() => run('setShift', (a, key) => api.setShift(a, !me.onShift, { idempotencyKey: key }), { success: me.onShift ? 'You’re off shift' : 'You’re on shift' })}
-          >
-            {me.onShift ? 'Go off shift' : 'Go on shift'}
+        {!busy && !resting && (
+          <Button variant={me.onShift ? 'secondary' : 'primary'} size="sm" icon={Power} busy={pending === 'setShift'} onClick={() => run('setShift', (a, key) => api.setShift(a, !me.onShift, { idempotencyKey: key }), { success: me.onShift ? 'You’re offline' : 'You’re online' })}>
+            {me.onShift ? 'Go offline' : 'Go online'}
           </Button>
-          {(me.activeTripId || me.pendingOfferId) && <p className="w-full text-[13px] text-muted">{me.activeTripId ? 'Finish this trip before going off shift.' : 'Answer the offer before going off shift.'}</p>}
-        </div>
-      )}
+        )}
+        {resting && (
+          <div className="flex items-center gap-2 text-[15px]">
+            <Coffee className="size-5 text-frost-500" aria-hidden /> Resting <b className="num text-[20px]">{mmss(me.cooldownUntil! - now)}</b>
+            {api.endRest && (
+              <Button variant="secondary" size="sm" className="ml-1" busy={pending === 'endRest'} onClick={() => run('endRest', (a) => api.endRest!(a), { success: 'You can get jobs again' })}>
+                End rest
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
     </Panel>
-  );
-}
-
-function PairMeter({ me, cooldown }: { me: Volunteer; cooldown: number }) {
-  const done = me.pairCount + (me.activeTripId ? 0 : 0);
-  return (
-    <div className="flex items-center gap-3">
-      <span className="flex gap-1.5" aria-hidden>
-        {[0, 1].map((i) => (
-          <span key={i} className={clsx('h-3 w-8 rounded-full', i < done ? 'bg-frost-700' : 'bg-white ring-2 ring-frost-200 ring-inset')} />
-        ))}
-      </span>
-      <span className="text-[14px] text-muted">{done === 0 ? `Two trips, then a ${cooldown}-min rest` : `1 more trip before a ${cooldown}-min rest`}</span>
-    </div>
   );
 }
 
@@ -133,7 +113,7 @@ function JobOfferCard({ offer: o, board }: { offer: JobOffer; board: Board }) {
               New job: {blankets(o.quantity)} to {shelter.name}
             </p>
             <p className="mt-1 flex items-center gap-1.5 text-[14.5px] font-semibold text-marigold-700">
-              <Clock3 className="size-4" aria-hidden /> Held for you until the timer runs out
+              <Clock3 className="size-4" aria-hidden /> Accept before the timer runs out
             </p>
             {o.buffer > 0 && <p className="mt-1 text-[14.5px] text-muted">Plus {o.buffer} spare in case they need a few more. Spares are not promised to anyone.</p>}
           </div>
@@ -153,7 +133,6 @@ function JobOfferCard({ offer: o, board }: { offer: JobOffer; board: Board }) {
             <span className="whitespace-nowrap text-muted">· receives until {clock(board.requests.find((r) => r.id === o.requestId)?.window.end ?? o.expiresAt)}</span>
           </div>
         )}
-        {mine && <p className="mt-2 text-[14px] text-muted">Why you: {mine.reason}</p>}
         <div className="mt-5 grid grid-cols-[1fr_auto] gap-2">
           <Button size="lg" icon={Check} busy={pending === 'accept'} onClick={() => run('accept', (a, key) => api.respond(a, o.id, 'accept', { idempotencyKey: key, expectedVersion: o.version }), { success: 'Accepted. Head to the hub.', intent: `accept:${o.id}` })}>
             Accept
@@ -162,12 +141,6 @@ function JobOfferCard({ offer: o, board }: { offer: JobOffer; board: Board }) {
             Decline
           </Button>
         </div>
-        <details className="mt-4 text-[14px]">
-          <summary className="cursor-pointer font-semibold text-frost-700">How everyone ranked</summary>
-          <div className="mt-2">
-            <WhyList ranking={o.ranking} />
-          </div>
-        </details>
       </Panel>
     </motion.div>
   );
@@ -242,14 +215,16 @@ function TripCard({ trip, board }: { trip: Trip; board: Board }) {
 
   const lot = board.lots.find((l) => l.id === trip.surplusLotId);
   const arrived = trip.progress >= 1;
+  // A detour handover is all or nothing there: the trip can't be checked in until the whole amount is delivered.
+  const exact = api.mode === 'aws' && !!next?.addedByDetour;
   const promised = trip.stops.filter((s) => s.kind === 'drop' && s.status === 'pending').reduce((n, s) => n + s.allocated, 0);
 
   return (
-    <Panel title="Current trip" action={<span className="text-[13px] text-muted">since {clock(trip.createdAt)}</span>}>
+    <Panel title="Current trip">
       <div className="flex flex-wrap gap-x-8 gap-y-3">
-        <Count n={trip.status === 'RESERVED' ? trip.reserved : trip.custody} label={trip.status === 'RESERVED' ? 'to pick up' : 'carrying now'} size="lg" tone="deep" />
+        <Count n={trip.status === 'RESERVED' ? (api.mode === 'aws' ? trip.core : trip.reserved) : trip.custody} label={trip.status === 'RESERVED' ? 'to pick up' : 'carrying now'} size="lg" tone="deep" />
         <Count n={promised} label="promised to shelters" size="lg" />
-        <Count n={trip.status === 'RESERVED' ? trip.buffer : Math.max(0, trip.custody - promised)} label="spare · back to hub" size="lg" tone="muted" />
+        <Count n={trip.status === 'RESERVED' ? (api.mode === 'aws' ? 0 : trip.buffer) : Math.max(0, trip.custody - promised)} label="spare · back to hub" size="lg" tone="muted" />
       </div>
       {lot && lot.held > 0 && <p className="mt-3 text-[14px] text-marigold-700">{lot.held} spare held for an optional stop while you decide.</p>}
 
@@ -259,31 +234,34 @@ function TripCard({ trip, board }: { trip: Trip; board: Board }) {
         ))}
       </ol>
 
-      {next && (
+      {next && arrived && (
         <div className="mt-4 rounded-2xl bg-frost-50 p-4">
-          {!arrived ? (
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-[15px]">
-                {trip.progress === 0 ? 'Next' : 'Halfway to'}: <b>{placeName(next.placeId)}</b>
-              </p>
-              <Button icon={Navigation} busy={pending === 'advance'} onClick={() => run('advance', (a, key) => api.advance(a, trip.id, { idempotencyKey: key }), { intent: `advance:${trip.id}:${trip.nextStop}:${trip.progress}` })}>
-                {trip.progress === 0 ? 'Drive (simulated)' : 'Arrive (simulated)'}
-              </Button>
-            </div>
-          ) : next.kind === 'pickup' ? (
+          {next.kind === 'pickup' ? (
             <p className="flex items-start gap-2 text-[15px]">
               <Warehouse className="mt-0.5 size-5 shrink-0 text-frost-600" aria-hidden />
               <span>
-                You’re at the hub. The hub desk counts <b className="num">{trip.reserved}</b> out to you.
+                You’re at the hub. They count <b className="num">{api.mode === 'aws' ? trip.core : trip.reserved}</b> out to you.
               </span>
             </p>
+          ) : next.kind === 'collect' ? (
+            <div className="flex flex-col gap-3">
+              <p className="text-[15px]">
+                <b>{placeName(next.placeId)}</b> is giving {blankets(next.allocated)} for {placeName(trip.stops.find((s) => s.kind === 'drop')?.placeId ?? '')}.
+              </p>
+              <div className="grid items-end gap-3 sm:grid-cols-[1fr_auto]">
+                <Stepper label="Collected" value={accepted} onChange={setAccepted} min={0} max={next.allocated} />
+                <Button icon={PackageCheck} busy={pending === 'collect'} onClick={() => run('collect', (a, key) => api.collectHelp!(a, { tripId: trip.id, helpId: next.helpId!, quantity: accepted }, { idempotencyKey: key }), { success: accepted ? `${accepted} collected` : 'Stop skipped', intent: `collect:${next.id}:${accepted}` })}>
+                  {accepted ? 'Confirm' : 'They have none'}
+                </Button>
+              </div>
+            </div>
           ) : next.kind === 'drop' ? (
             <div className="flex flex-col gap-3">
               <p className="text-[15px]">
                 At <b>{placeName(next.placeId)}</b>. Count what they actually take.
               </p>
               <div className="grid items-end gap-3 sm:grid-cols-[1fr_auto]">
-                <Stepper label={`Accepted by ${placeName(next.placeId)}`} value={accepted} onChange={setAccepted} min={0} max={Math.min(next.allocated, trip.custody)} />
+                <Stepper label={`Accepted by ${placeName(next.placeId)}`} value={accepted} onChange={setAccepted} min={exact ? next.allocated : api.mode === 'aws' ? 1 : 0} max={Math.min(next.allocated, trip.custody)} />
                 <Button
                   icon={PackageCheck}
                   busy={pending === 'drop'}
@@ -297,6 +275,7 @@ function TripCard({ trip, board }: { trip: Trip; board: Board }) {
                   Confirm drop-off
                 </Button>
               </div>
+              {exact && <p className="text-[13.5px] text-muted">An added stop is handed over in full: {next.allocated}.</p>}
               {accepted < next.allocated && <p className="text-[13.5px] text-muted">{next.allocated - accepted} they don’t take stay with you and go back to the hub.</p>}
             </div>
           ) : (
@@ -313,10 +292,27 @@ function TripCard({ trip, board }: { trip: Trip; board: Board }) {
   );
 }
 
+/** Simulated driving, next to the map so the dot can be followed. */
+function Drive({ trip, to }: { trip: Trip; to: string }) {
+  const { run, pending } = useSession();
+  const halfway = trip.progress >= 0.5;
+  return (
+    <div className="flex items-center justify-between gap-3 px-5 pb-4">
+      <p className="text-[15px]">
+        {halfway ? 'Nearly at' : 'Next'}: <b>{to}</b>
+        {!!trip.etaMinutes && <span className="text-muted"> · {trip.etaMinutes} min</span>}
+      </p>
+      <Button icon={Navigation} busy={pending === 'advance'} onClick={() => run('advance', (a, key) => api.advance!(a, trip.id, { idempotencyKey: key }), { intent: `advance:${trip.id}:${trip.nextStop}:${halfway}` })}>
+        {halfway ? 'Arrive' : 'Drive'}
+      </Button>
+    </div>
+  );
+}
+
 function StopRow({ stop: s, name, isNext, isLast, trip }: { stop: TripStop; name: string; isNext: boolean; isLast: boolean; trip: Trip }) {
-  const icon = s.kind === 'pickup' ? Warehouse : s.kind === 'return' ? RotateCcw : MapPin;
+  const icon = s.kind === 'pickup' ? Warehouse : s.kind === 'collect' ? HandHeart : s.kind === 'return' ? RotateCcw : MapPin;
   const I = icon;
-  const verb = s.kind === 'pickup' ? 'Pick up' : s.kind === 'return' ? 'Return' : 'Drop';
+  const verb = s.kind === 'pickup' ? 'Pick up' : s.kind === 'collect' ? 'Collect' : s.kind === 'return' ? 'Return' : 'Drop';
   const done = s.status === 'done';
   const skipped = s.status === 'skipped';
   return (
@@ -333,10 +329,10 @@ function StopRow({ stop: s, name, isNext, isLast, trip }: { stop: TripStop; name
             {verb} · {name}
           </b>
           {s.addedByDetour && <Tag tone="marigold">Added stop</Tag>}
-          {isNext && !done && <Tag tone="frost">{trip.progress >= 1 ? 'You’re here' : 'Next'}</Tag>}
+          {isNext && !done && <Tag tone="frost">{trip.progress >= 1 ? 'You’re here' : trip.etaMinutes ? `${trip.etaMinutes} min` : 'Next'}</Tag>}
         </p>
         <p className="num text-[14.5px] text-muted">
-          {done ? `${s.actual ?? s.allocated} ${s.kind === 'pickup' ? 'loaded' : s.kind === 'return' ? 'checked in' : 'accepted'}` : skipped ? 'Skipped · nothing to do here' : s.kind === 'return' && s.allocated === 0 ? 'Nothing to hand back unless plans change' : `${s.allocated} ${s.kind === 'pickup' ? 'to load' : s.kind === 'return' ? 'to hand back' : 'to deliver'}`}
+          {done ? `${s.actual ?? s.allocated} ${s.kind === 'pickup' ? 'loaded' : s.kind === 'collect' ? 'collected' : s.kind === 'return' ? 'checked in' : 'accepted'}` : skipped ? 'Skipped · nothing to do here' : s.kind === 'return' && s.allocated === 0 ? 'Nothing to hand back unless plans change' : `${s.allocated} ${s.kind === 'pickup' ? 'to load' : s.kind === 'collect' ? 'to collect' : s.kind === 'return' ? 'to hand back' : 'to deliver'}`}
         </p>
       </div>
       {s.kind === 'drop' && !done && !skipped && <Truck className="mt-2 size-4 text-frost-300" aria-hidden />}

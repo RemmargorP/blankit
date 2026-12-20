@@ -13,9 +13,10 @@ Conditions:
   HasHostedFrontendOrigin: !Not [!Equals [!Ref HostedFrontendOrigin, '']]
 
 Resources:
-  BlanketRunTable:
+  BlanketRunDelhiTable:
     Type: AWS::DynamoDB::Table
     Properties:
+      TableName: blanket-run-dev-delhi
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - AttributeName: pk
@@ -52,6 +53,7 @@ Resources:
         AllowHeaders:
           - authorization
           - content-type
+          - x-act-as
         AllowMethods:
           - GET
           - POST
@@ -67,12 +69,12 @@ Resources:
       Timeout: 10
       Environment:
         Variables:
-          BLANKET_RUN_TABLE: !Ref BlanketRunTable
+          BLANKET_RUN_TABLE: !Ref BlanketRunDelhiTable
       Policies:
         - Statement:
             - Effect: Allow
               Action: dynamodb:GetItem
-              Resource: !GetAtt BlanketRunTable.Arn
+              Resource: !GetAtt BlanketRunDelhiTable.Arn
               Condition:
                 ForAllValues:StringLike:
                   dynamodb:LeadingKeys:
@@ -84,10 +86,10 @@ Resources:
       CodeUri: src/
       Handler: requests_api.handler
       Runtime: python3.13
-      Timeout: 10
+      Timeout: 30
       Environment:
         Variables:
-          BLANKET_RUN_TABLE: !Ref BlanketRunTable
+          BLANKET_RUN_TABLE: !Ref BlanketRunDelhiTable
       Policies:
         - Statement:
             - Effect: Allow
@@ -97,12 +99,12 @@ Resources:
                 - dynamodb:UpdateItem
                 - dynamodb:ConditionCheckItem
                 - dynamodb:Scan
-              Resource: !GetAtt BlanketRunTable.Arn
+              Resource: !GetAtt BlanketRunDelhiTable.Arn
             - Effect: Allow
               Action:
                 - dynamodb:Query
                 - dynamodb:DeleteItem
-              Resource: !GetAtt BlanketRunTable.Arn
+              Resource: !GetAtt BlanketRunDelhiTable.Arn
               Condition:
                 ForAllValues:StringEquals:
                   dynamodb:LeadingKeys:
@@ -110,13 +112,41 @@ Resources:
                     - DISPATCH_EXPIRY
             - Effect: Allow
               Action: dynamodb:Query
-              Resource: !GetAtt BlanketRunTable.Arn
+              Resource: !GetAtt BlanketRunDelhiTable.Arn
               Condition:
                 ForAllValues:StringLike:
                   dynamodb:LeadingKeys:
                     - TRIP#*
                     - ACTIVITY
+            - Effect: Allow
+              Action: dynamodb:DeleteItem
+              Resource: !GetAtt BlanketRunDelhiTable.Arn
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys:
+                    - DEMO_CONTROL
+            - Effect: Allow
+              Action: dynamodb:BatchWriteItem
+              Resource: !GetAtt BlanketRunDelhiTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys:
+                    - DETOUR_EXPIRY
+                    - DISPATCH_EXPIRY
+                    - TRIP#*
+                    - REQUEST#*
+                    - CENTRAL#*
+                    - ACTIVITY
+                    - HUB#*
+                    - SHELTER#*
+                    - VOLUNTEER#*
       Events:
+        DemoReset:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /demo/reset
         CentralStock:
           Type: HttpApi
           Properties:
@@ -165,6 +195,48 @@ Resources:
             ApiId: !Ref BlanketRunApi
             Method: PATCH
             Path: /volunteers/me/shift
+        UrgentHelp:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /urgent/{tripId}/help
+        CollectHelp:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /trips/{tripId}/collect
+        AdvanceTrip:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /trips/{tripId}/advance
+        AskForStock:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /stock-asks
+        ApproveStockAsk:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /stock-asks/{askId}/approve
+        DeclineStockAsk:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /stock-asks/{askId}/decline
+        EndRest:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /volunteers/me/end-rest
         GetActivity:
           Type: HttpApi
           Properties:
@@ -259,4 +331,4 @@ Outputs:
   ApiUrl:
     Value: !Sub 'https://${BlanketRunApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}'
   TableName:
-    Value: !Ref BlanketRunTable
+    Value: !Ref BlanketRunDelhiTable

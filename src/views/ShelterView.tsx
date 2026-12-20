@@ -1,8 +1,8 @@
 import { clsx } from 'clsx';
 import { AnimatePresence, motion } from 'motion/react';
-import { BadgeCheck, CheckCheck, Gift, Hourglass, PackageCheck, Pencil, RotateCcw, Snowflake, TriangleAlert, Truck, Undo2, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { api, type BlanketRequest, type Board, type DetourOffer, type SurplusOpportunity } from '../api';
+import { BadgeCheck, CheckCheck, Gift, HandHeart, Hourglass, PackageCheck, Pencil, PhoneCall, RotateCcw, Snowflake, TriangleAlert, Truck, Undo2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { api, type BlanketRequest, type Board, type DetourOffer, type SurplusOpportunity, type UrgentCall } from '../api';
 import { Arithmetic, Deadline, RequestTag } from '../components/bits';
 import { Button, Checkbox, Count, Empty, Field, Panel, Stepper, Stitch, Tag } from '../components/ui';
 import { blankets, clock, hhmm, todayAt } from '../lib/format';
@@ -11,8 +11,9 @@ import { useNow, useSession } from '../state/session';
 const ACTIVE: BlanketRequest['status'][] = ['DRAFT', 'NEEDS_RECONFIRM', 'QUEUED', 'MATCHING', 'ASSIGNED', 'IN_TRANSIT'];
 
 export function ShelterView() {
-  const { board, actor, surplus } = useSession();
+  const { board, actor, surplus, urgent } = useSession();
   const [editing, setEditing] = useState<string | 'new' | null>(null);
+  const [formRound, setFormRound] = useState(0);
 
   if (!board || !actor?.shelterId) return <div className="h-96 animate-pulse rounded-[var(--radius-quilt)] bg-white/70" />;
   const shelter = board.shelters.find((s) => s.id === actor.shelterId)!;
@@ -21,6 +22,7 @@ export function ShelterView() {
   const past = requests.filter((r) => !ACTIVE.includes(r.status));
   const detours = board.offers.filter((o): o is DetourOffer => o.kind === 'detour').sort((a, b) => b.issuedAt - a.issuedAt);
   const editingReq = editing && editing !== 'new' ? board.requests.find((r) => r.id === editing) : undefined;
+  const pickups = board.trips.flatMap((t) => t.stops.filter((s) => s.kind === 'collect' && s.status === 'pending' && s.shelterId === actor.shelterId).map((s) => ({ trip: t, stop: s })));
   const formOpen = editing !== null || active.length === 0;
 
   return (
@@ -44,17 +46,31 @@ export function ShelterView() {
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,440px)_minmax(0,1fr)] [&>*]:min-w-0">
         {formOpen ? (
-          <RequestForm key={editing ?? 'new'} board={board} request={editingReq} onDone={() => setEditing(null)} canClose={active.length > 0 || editing !== null} />
+          <RequestForm key={`${editing ?? 'new'}:${formRound}`} board={board} request={editingReq} onDone={() => setEditing(null)} onStale={() => setFormRound((n) => n + 1)} canClose={active.length > 0 || editing !== null} />
         ) : (
           <InboundSummary board={board} />
         )}
 
-        <div className="flex flex-col gap-5">
+        <div className={clsx('flex flex-col gap-5', (urgent.length > 0 || pickups.length > 0) && 'max-lg:order-first')}>
+          {urgent.map((call) => (
+            <UrgentCallCard key={`${call.tripId}:${call.quantity}`} call={call} board={board} />
+          ))}
+          {pickups.map(({ trip, stop }) => (
+            <Panel key={stop.id} className="ring-2 ring-frost-300">
+              <Tag tone="deep" icon={HandHeart}>
+                You’re helping
+              </Tag>
+              <p className="mt-3 font-display text-[22px] font-bold">
+                Have {blankets(stop.allocated)} ready for {board.volunteers.find((v) => v.id === trip.volunteerId)?.name}
+              </p>
+              <p className="mt-1 text-[15px] text-muted">We ask for the same number back for you as soon as they’re collected. You go first in the queue.</p>
+            </Panel>
+          ))}
           <AnimatePresence>{surplus.length > 0 && <SurplusPopup key={surplus[0].lotId} opp={surplus[0]} />}</AnimatePresence>
           {detours.slice(0, 3).map((o) => (
             <DetourStatus key={o.id} offer={o} board={board} />
           ))}
-          {active.length === 0 && detours.length === 0 && surplus.length === 0 && (
+          {active.length === 0 && detours.length === 0 && surplus.length === 0 && urgent.length === 0 && pickups.length === 0 && (
             <Empty icon={Snowflake} title="No active requests">
               Tell us how many blankets you need and when you can receive them. We work out the shortfall and find a volunteer.
             </Empty>
@@ -65,7 +81,7 @@ export function ShelterView() {
           {past.length > 0 && (
             <Panel title="Earlier">
               <ul className="flex flex-col gap-2.5">
-                {past.map((r) => (
+                {past.slice(0, 8).map((r) => (
                   <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 text-[15px]">
                     <span>
                       <span className="num font-bold">{r.delivered}</span> of <span className="num">{r.quantity}</span> delivered · {clock(r.createdAt)}
@@ -86,37 +102,50 @@ export function ShelterView() {
 
 /* ------------------------------------------------------------------ */
 
-function RequestForm({ board, request, onDone, canClose }: { board: Board; request?: BlanketRequest; onDone: () => void; canClose: boolean }) {
+function RequestForm({ board, request, onDone, onStale, canClose }: { board: Board; request?: BlanketRequest; onDone: () => void; onStale: () => void; canClose: boolean }) {
   const { run, pending, serverNow } = useSession();
   const now = serverNow();
-  const [target, setTarget] = useState(request?.target ?? 30);
-  const [onHand, setOnHand] = useState(request?.onHand ?? 0);
-  const [inbound, setInbound] = useState(request?.externalInbound ?? 0);
-  const [start, setStart] = useState(hhmm(request?.window.start ?? now));
-  const [end, setEnd] = useState(hhmm(request?.window.end ?? now + 3 * 3600_000));
-  const [confirmed, setConfirmed] = useState(false);
-
-  const systemInbound = useMemo(
+  // The version these fields were filled from. Polling keeps `request` fresh, so sending
+  // request.version would silently overwrite someone else's edit.
+  const [openedVersion] = useState(request?.version);
+  const latestVersion = useRef(request?.version);
+  latestVersion.current = request?.version;
+  const onTheWay = useMemo(
     () => board.requests.filter((r) => r.id !== request?.id && r.status !== 'CANCELLED').reduce((n, r) => n + r.committed, 0),
     [board.requests, request?.id],
   );
+  const [target, setTarget] = useState(request?.target ?? 30);
+  const [onHand, setOnHand] = useState(request?.onHand ?? 0);
+  const [inbound, setInbound] = useState(request?.externalInbound ?? (api.mode === 'aws' ? onTheWay : 0));
+  const [start, setStart] = useState(hhmm(request?.window.start ?? now));
+  const [end, setEnd] = useState(hhmm(request?.window.end ?? now + 3 * 3600_000));
+  const [confirmed, setConfirmed] = useState(false);
+  const [urgent, setUrgent] = useState(request?.urgent ?? false);
+
+  // The AWS backend works out the shortage from these fields alone, so blankets already
+  // coming through Blankit are pre-filled as inbound instead of subtracted separately.
+  const systemInbound = api.mode === 'aws' ? 0 : onTheWay;
   const need = Math.max(0, target - onHand - inbound - systemInbound);
   const winStart = todayAt(now, start);
   let winEnd = todayAt(now, end);
   if (winEnd <= winStart) winEnd += 24 * 3600_000;
   const bulk = need >= board.config.bulkThreshold;
   const moving = request && (request.status === 'IN_TRANSIT' || request.status === 'ASSIGNED');
+  const bulkCut = api.mode === 'aws' && !!request && request.target - target >= 100 && target * 2 <= request.target;
   const changed = request && need !== request.quantity;
+  // More than is already coming. Nearby shelters can fill the gap, but only for a delivery that is under way.
+  const short = api.promiseHelp && moving ? need - request.delivered - request.committed : 0;
 
-  useEffect(() => setConfirmed(false), [target, onHand, inbound, start, end]);
+  useEffect(() => setConfirmed(false), [target, onHand, inbound, start, end, urgent]);
 
   const submit = async () => {
     const r = await run(
       'submitRequest',
-      (a, key) => api.submitRequest(a, { requestId: request?.id, draft: { target, onHand, externalInbound: inbound, window: { start: winStart, end: winEnd } }, confirm: true }, { idempotencyKey: key, expectedVersion: request?.version }),
-      { success: request ? (changed ? `Updated to ${need}` : 'Reconfirmed') : `Confirmed: ${blankets(need)}`, intent: `submit:${request?.id ?? 'new'}:${target}:${onHand}:${inbound}:${start}:${end}` },
+      (a, key) => api.submitRequest(a, { requestId: request?.id, draft: { target, onHand, externalInbound: inbound, window: { start: winStart, end: winEnd }, bulkCutConfirmed: bulkCut, urgent: api.promiseHelp && moving ? urgent && short > 0 : undefined }, confirm: true }, { idempotencyKey: key, expectedVersion: openedVersion }),
+      { success: request ? (changed ? `Updated to ${need}` : 'Reconfirmed') : `Confirmed: ${blankets(need)}`, intent: `submit:${request?.id ?? 'new'}:${target}:${onHand}:${inbound}:${start}:${end}:${urgent}` },
     );
     if (r) onDone();
+    else if (latestVersion.current !== openedVersion) onStale(); // refill from the latest numbers
   };
 
   return (
@@ -139,7 +168,7 @@ function RequestForm({ board, request, onDone, canClose }: { board: Board; reque
       >
         {moving && (
           <p className="rounded-xl bg-frost-50 p-3.5 text-[14.5px] leading-snug ring-1 ring-frost-200">
-            <b>Blankets are already {request.status === 'IN_TRANSIT' ? 'on the way' : 'reserved'}.</b> Asking for fewer frees the rest for another shelter or sends them back to the hub. Asking for more uses spare blankets already on the vehicle first; anything beyond that becomes a separate request.
+            <b>Blankets are already {request.status === 'IN_TRANSIT' ? 'on the way' : 'reserved'}.</b> Asking for fewer frees the rest for another shelter or sends them back to the hub. {api.mode === 'aws' ? request.status === 'IN_TRANSIT' ? 'For more than the volunteer already has spare, mark it urgent below, or make a new request after this delivery.' : 'Asking for more adds what the volunteer can still carry. Make a new request for the rest after this delivery.' : 'Asking for more uses spare blankets already on the vehicle first; anything beyond that becomes a separate request.'}
           </p>
         )}
         <Stepper label="Blankets you need by the deadline" value={target} onChange={setTarget} size="lg" />
@@ -150,6 +179,11 @@ function RequestForm({ board, request, onDone, canClose }: { board: Board; reque
         {systemInbound > 0 && (
           <p className="text-[14px] text-muted">
             <span className="num font-bold text-ink">{systemInbound}</span> more are already on the way through Blankit and are counted for you.
+          </p>
+        )}
+        {api.mode === 'aws' && !request && onTheWay > 0 && (
+          <p className="text-[14px] text-muted">
+            “Confirmed from elsewhere” already includes <span className="num font-bold text-ink">{onTheWay}</span> on the way through Blankit.
           </p>
         )}
         <p className="-mt-2 text-[13.5px] text-muted">Only count stock arriving before your deadline. Spare-stock offers you’re still waiting on don’t count.</p>
@@ -170,10 +204,24 @@ function RequestForm({ board, request, onDone, canClose }: { board: Board; reque
           {bulk && (
             <p className="mt-2 flex items-start gap-2 text-[14px] text-marigold-700">
               <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
-              Bulk request. The hub will phone your receiving contact before loading.
+              {api.mode === 'aws' ? 'Bulk request. The team phones your receiving contact, and you record the call here before loading.' : 'Bulk request. The hub will phone your receiving contact before loading.'}
+            </p>
+          )}
+          {bulkCut && (
+            <p className="mt-2 flex items-start gap-2 text-[14px] text-marigold-700">
+              <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+              That’s a big cut, from {request.target} to {target}. Check it before you confirm.
             </p>
           )}
         </div>
+
+        {short > 0 && (
+          <div className="rounded-2xl bg-berry-50 p-4 ring-1 ring-berry-500/30">
+            <Checkbox checked={urgent} onChange={setUrgent}>
+              <b>This is urgent.</b> Ask nearby shelters to share some of theirs.
+            </Checkbox>
+          </div>
+        )}
 
         {need > 0 && (
           <Checkbox checked={confirmed} onChange={setConfirmed}>
@@ -182,7 +230,7 @@ function RequestForm({ board, request, onDone, canClose }: { board: Board; reque
         )}
 
         <Button type="submit" size="lg" disabled={!confirmed || need === 0} busy={pending === 'submitRequest'} icon={PackageCheck}>
-          {request ? (changed ? `Change to ${need} and confirm` : 'Reconfirm') : need > 0 ? `Confirm ${blankets(need)}` : 'Nothing needed'}
+          {request ? (urgent && short > 0 ? 'Ask for urgent help' : changed ? `Change to ${need} and confirm` : 'Reconfirm') : need > 0 ? `Confirm ${blankets(need)}` : 'Nothing needed'}
         </Button>
       </form>
     </Panel>
@@ -194,11 +242,12 @@ function RequestForm({ board, request, onDone, canClose }: { board: Board; reque
 function RequestCard({ r, board, onEdit }: { r: BlanketRequest; board: Board; onEdit: () => void }) {
   const { run, pending } = useSession();
   const [confirmCancel, setConfirmCancel] = useState(false);
-  const trip = board.trips.find((t) => t.stops.some((s) => s.requestId === r.id));
+  const trip = [...board.trips].reverse().find((t) => t.stops.some((s) => s.requestId === r.id));
   const volunteer = trip ? board.volunteers.find((v) => v.id === trip.volunteerId) : undefined;
   const stop = trip?.stops.find((s) => s.requestId === r.id);
   const offerOut = r.status === 'MATCHING';
 
+  const helpers = trip?.stops.filter((x) => x.kind === 'collect') ?? [];
   const steps: { label: string; done: boolean; current: boolean; note?: string }[] = [
     { label: 'Confirmed', done: true, current: r.status === 'QUEUED', note: r.confirmedAt ? clock(r.confirmedAt) : undefined },
     { label: 'Volunteer found', done: ['ASSIGNED', 'IN_TRANSIT', 'DELIVERED', 'PARTIAL'].includes(r.status), current: r.status === 'MATCHING' || r.status === 'ASSIGNED', note: volunteer?.name },
@@ -212,6 +261,8 @@ function RequestCard({ r, board, onEdit }: { r: BlanketRequest; board: Board; on
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <RequestTag r={r} />
+            {r.urgent && <Tag tone="berry" icon={TriangleAlert}>Urgent</Tag>}
+            {r.restockFor && <Tag tone="frost" icon={HandHeart}>Restock for helping {board.shelters.find((s) => s.id === r.restockFor)?.name}</Tag>}
             {r.source === 'fallback' && <Tag tone="frost">Kept from a spare-stock offer</Tag>}
             {r.source === 'surplus' && <Tag tone="frost" icon={Gift}>Spare stock from a trip</Tag>}
           </div>
@@ -246,11 +297,26 @@ function RequestCard({ r, board, onEdit }: { r: BlanketRequest; board: Board; on
         ))}
       </ol>
 
+      {r.urgent && r.quantity > r.delivered + r.committed && <p className="mt-4 text-[14.5px] text-berry-700">Nearby shelters are being asked for {r.quantity - r.delivered - r.committed} more.</p>}
+      {helpers.length > 0 && (
+        <p className="mt-4 text-[14.5px]">
+          {helpers.map((s) => `${s.actual ?? s.allocated} from ${board.places.find((p) => p.id === s.placeId)?.name}`).join(', ')} {helpers.every((s) => s.status === 'done') ? 'collected' : 'being collected'}.
+        </p>
+      )}
       {offerOut && <p className="mt-4 text-[14px] text-marigold-700">A volunteer is deciding. Blankets are held at the hub for them meanwhile.</p>}
       {r.bulkReview && (
         <p className="mt-4 rounded-xl bg-marigold-50 p-3 text-[14px] text-marigold-700 ring-1 ring-marigold-300">
           You changed {r.bulkReview.from} → {r.bulkReview.to}. The hub will call to confirm you can receive {r.bulkReview.to}; the rest goes back to the hub.
         </p>
+      )}
+      {r.needsDispatch && <p className="mt-4 text-[14px] text-muted">The hub has your request and approves it next. A volunteer is found after that.</p>}
+      {api.mode === 'aws' && r.bulk && !r.bulkContactConfirmed && (r.status === 'ASSIGNED' || r.status === 'NEEDS_RECONFIRM') && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-marigold-50 p-3.5 ring-1 ring-marigold-300">
+          <p className="text-[14.5px] text-marigold-700">A load this big needs a phone call first. Record it once you’ve spoken to the team. It lasts 15 minutes.</p>
+          <Button variant="secondary" size="sm" icon={PhoneCall} busy={pending === 'phone'} onClick={() => run('phone', (a, key) => api.confirmBulkContact(a, r.id, { idempotencyKey: key, expectedVersion: r.version }), { success: 'Call recorded. Loading can go ahead.' })}>
+            We confirmed by phone
+          </Button>
+        </div>
       )}
       {r.status === 'NEEDS_RECONFIRM' && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-berry-50 p-3.5 ring-1 ring-berry-500/30">
@@ -265,10 +331,11 @@ function RequestCard({ r, board, onEdit }: { r: BlanketRequest; board: Board; on
 
       <Stitch className="mt-5 mb-3" />
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="secondary" size="sm" icon={Pencil} onClick={onEdit}>
+        {!r.locked && <Button variant="secondary" size="sm" icon={Pencil} onClick={onEdit}>
           Change number or window
-        </Button>
-        {stop?.status !== 'done' &&
+        </Button>}
+        {r.locked && <p className="text-[14px] text-muted">This can’t be changed while the extra stop is under way.</p>}
+        {!r.locked && stop?.status !== 'done' &&
           (confirmCancel ? (
             <span className="flex flex-wrap items-center gap-2 rounded-xl bg-berry-50 py-1 pr-1 pl-3 text-[14px] text-berry-700">
               {r.committed ? `${r.committed} on the way will be offered elsewhere or returned.` : 'Cancel this request?'}
@@ -284,7 +351,6 @@ function RequestCard({ r, board, onEdit }: { r: BlanketRequest; board: Board; on
               Cancel request
             </Button>
           ))}
-        {trip && <span className="ml-auto text-[13px] text-muted">Trip route r{trip.routeRevision}</span>}
       </div>
     </Panel>
   );
@@ -326,7 +392,7 @@ function SurplusPopup({ opp }: { opp: SurplusOpportunity }) {
   const [keep, setKeep] = useState(false);
   const [hidden, setHidden] = useState(false);
   const now = useNow(1000);
-  if (hidden || opp.publishUntil <= now) return null;
+  if (hidden || (opp.publishUntil !== undefined && opp.publishUntil <= now)) return null;
   return (
     <motion.aside
       initial={{ opacity: 0, y: 40, scale: 0.98 }}
@@ -359,7 +425,7 @@ function SurplusPopup({ opp }: { opp: SurplusOpportunity }) {
         </Checkbox>
       </div>
       <div className="mt-5 flex items-center justify-between gap-3">
-        <Deadline until={opp.publishUntil} label="left to ask" />
+        {opp.publishUntil !== undefined ? <Deadline until={opp.publishUntil} label="left to ask" /> : <span />}
         <Button
           variant="warm"
           busy={pending === 'claimSurplus'}
@@ -374,6 +440,35 @@ function SurplusPopup({ opp }: { opp: SurplusOpportunity }) {
         </Button>
       </div>
     </motion.aside>
+  );
+}
+
+/** Another shelter is short while its driver is already on the road. */
+function UrgentCallCard({ call, board }: { call: UrgentCall; board: Board }) {
+  const { run, pending } = useSession();
+  const [qty, setQty] = useState(call.quantity);
+  const name = board.shelters.find((s) => s.id === call.shelterId)?.name;
+  return (
+    <Panel className="ring-2 ring-berry-500/40">
+      <Tag tone="berry" icon={TriangleAlert}>
+        Urgent
+      </Tag>
+      <p className="mt-3 font-display text-[22px] font-bold">
+        {name} needs {call.quantity} more {call.quantity === 1 ? 'blanket' : 'blankets'}
+      </p>
+      <p className="mt-1 text-[15px] text-muted">They’re {call.minutes} minutes away. Their driver can collect some of yours, and you get the same number back, first in the queue.</p>
+      <div className="mt-4 grid items-end gap-3 sm:grid-cols-[minmax(0,220px)_auto]">
+        <Stepper label="How many can you give?" value={qty} onChange={setQty} min={1} max={call.quantity} />
+        <Button
+          className="justify-self-start"
+          icon={HandHeart}
+          busy={pending === 'promiseHelp'}
+          onClick={() => run('promiseHelp', (a, key) => api.promiseHelp!(a, { tripId: call.tripId, quantity: qty }, { idempotencyKey: key }), { success: `Thank you. ${qty} will be collected.`, intent: `help:${call.tripId}:${call.quantity}:${qty}` })}
+        >
+          Give {qty}
+        </Button>
+      </div>
+    </Panel>
   );
 }
 

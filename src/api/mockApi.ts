@@ -3,7 +3,7 @@ import { runScenario } from '../mock/scenarios';
 import type { BlankitApi } from './client';
 import type { Actor } from './types';
 
-const KEY = 'blankit.mock-server.v1';
+const KEY = 'blankit.mock-server.v2';
 const LATENCY = 120;
 
 /**
@@ -44,7 +44,7 @@ export function createMockApi(): BlankitApi {
     mode: 'mock',
     listActors: async () => engine.actors(),
     getBoard: (a: Actor) => call(() => engine.board(a)),
-    getSurplus: (a) => call(() => engine.surplusFor(a)),
+    getNearby: (a) => call(() => ({ surplus: engine.surplusFor(a), urgent: [] })),
     submitRequest: (a, i, m) => call(() => engine.submitRequest(a, i, m)),
     reconfirm: (a, id, m) => call(() => engine.reconfirm(a, id, m)),
     cancelRequest: (a, id, m) => call(() => engine.cancelRequest(a, id, m)),

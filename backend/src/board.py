@@ -6,14 +6,15 @@ from datetime import datetime, timezone
 from boto3.dynamodb.conditions import Attr
 
 if __package__:
-    from . import browser_auth, trips as trip_utils
+    from . import browser_auth, driving, trips as trip_utils
 else:
     import browser_auth
+    import driving
     import trips as trip_utils
 
 
 CATALOG_FIELDS = {
-    "hubs": ("hubId", "name", "hubType", "latitudeE6", "longitudeE6", "location", "available", "reserved", "travelMinutesPerGridUnit"),
+    "hubs": ("hubId", "name", "hubType", "latitudeE6", "longitudeE6", "location", "available", "reserved", "maxStock", "travelMinutesPerGridUnit"),
     "shelters": ("shelterId", "name", "serviceHubId", "latitudeE6", "longitudeE6", "location", "opensAt", "closesAt", "timeZone"),
     "volunteers": (
         "volunteerId", "name", "profile", "latitudeE6", "longitudeE6", "location", "capacity", "availability", "consecutiveTrips",
@@ -30,6 +31,7 @@ def scan_items(table):
             (key.begins_with("HUB#") & sort_key.eq("STOCK"))
             | ((key.begins_with("SHELTER#") | key.begins_with("VOLUNTEER#") | key.begins_with("REQUEST#"))
                & sort_key.eq("METADATA"))
+            | (key.begins_with("CENTRAL#") & sort_key.begins_with("ASK#"))
             | (key.begins_with("TRIP#") & (sort_key.eq("METADATA") | sort_key.begins_with("OFFER#")))
         ),
     }
@@ -61,25 +63,16 @@ def map_positions(catalogs, active_trips, requests, offers, now):
     accepted = {(o["tripId"], o["offerId"]): o for o in offers if o["status"] == "accepted"}
     for trip in active_trips:
         volunteer = volunteers.get(trip["volunteerId"])
-        started = trip.get("legStartedAt", trip.get("decidedAt"))
-        if not volunteer or "latitudeE6" not in volunteer or not started:
+        if not volunteer or "latitudeE6" not in volunteer:
             continue
-        if trip["status"] == "reserved":
-            stop = trip["hubId"]
-        elif trip["status"] == "out_for_delivery":
-            offer = accepted.get((trip["tripId"], trip.get("activeOfferId")))
-            if requests[trip["requestId"]]["shortage"] and trip["onBoardQuantity"] > trip.get("detourReservedQuantity", 0):
-                stop = trip["shelterId"]
-            elif offer:
-                stop = offer["shelterId"]
-                started = max(started, offer.get("decidedAt", started))
-            else:
-                stop = trip["hubId"]
-        else:
+        heading = driving.leg(trip, requests[trip["requestId"]],
+                              accepted.get((trip["tripId"], trip.get("activeOfferId"))), volunteer)
+        if not heading:
             continue
+        (_, stop), started = heading
         destination = places[stop]
-        duration = 60 * sum(abs(volunteer["location"][axis] - destination["location"][axis]) for axis in ("x", "y"))
-        fraction = max(0, min(1, (now-int(started)) / max(1, int(duration))))
+        duration = driving.seconds(volunteer["location"], destination["location"])
+        fraction = max(0, min(1, driving.travelled(trip, started, now) / max(1, duration)))
         volunteer["displayPosition"] = {
             field: round(int(volunteer[field]) + fraction * int(destination[field] - volunteer[field]))
             for field in ("latitudeE6", "longitudeE6")
@@ -88,7 +81,7 @@ def map_positions(catalogs, active_trips, requests, offers, now):
 
 def get_board(table, role, entity_id):
     catalogs = {"hubs": [], "shelters": [], "volunteers": []}
-    requests, trips, offers = {}, {}, []
+    requests, trips, offers, asks = {}, {}, [], []
     for item in scan_items(table):
         key, sort_key = item["pk"], item["sk"]
         prefix, _, identifier = key.partition("#")
@@ -112,6 +105,8 @@ def get_board(table, role, entity_id):
             trips[identifier] = item["trip"]
         elif prefix == "TRIP" and sort_key.startswith("OFFER#") and "offer" in item:
             offers.append(item["offer"])
+        elif prefix == "CENTRAL" and "ask" in item:
+            asks.append(item["ask"])
 
     hub_ids = {item["hubId"] for item in catalogs["hubs"]}
     shelter_ids = {item["shelterId"] for item in catalogs["shelters"]}
@@ -164,6 +159,9 @@ def get_board(table, role, entity_id):
             if hub in by_hub:
                 by_hub[hub]["shortage"] += request["shortage"]
         overview["hubOverview"] = by_hub
+    if role == "hub":
+        overview["stockAsks"] = sorted((ask for ask in asks if central or ask["hubId"] == entity_id),
+                                       key=lambda ask: (ask["createdAt"], ask["askId"]))
     return {
         **overview,
         "serverTime": int(datetime.now(timezone.utc).timestamp() * 1000),

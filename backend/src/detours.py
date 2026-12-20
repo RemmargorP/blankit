@@ -143,7 +143,7 @@ def settle_offer(table, offer, status, now):
     if status == "accepted":
         primary = primary_request(table, trip)
         offer_changes["addedMinutes"] = verify_offer(table, trip, primary, target, offer)
-        trip_changes = {"detourReservedQuantity": offer["quantity"]}
+        trip_changes = {"detourReservedQuantity": offer["quantity"], "legShift": 0}
         request_changes = {"status": "detour_assigned"}
         extra_checks = [
             {"ConditionCheck": trips.version_check(

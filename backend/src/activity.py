@@ -21,7 +21,8 @@ def record(table, role, entity_id, route, status, identifiers=None):
     table.put_item(Item={"pk": PARTITION, "sk": f"{now:012d}#{event['eventId']}", "event": event})
 
 
-def list_events(table, role, entity_id):
+def list_events(table, role, entity_id, everyone=False):
+    """Recent events this actor was part of, or all of them for the administrator."""
     result = []
     options = {"KeyConditionExpression": Key("pk").eq(PARTITION), "ScanIndexForward": False,
                "Limit": 100, "ConsistentRead": True}
@@ -30,7 +31,7 @@ def list_events(table, role, entity_id):
         page = table.query(**options)
         for item in page["Items"]:
             event = item["event"]
-            if event["actor"] == {"role": role, "entityId": entity_id}:
+            if everyone or event["actor"] == {"role": role, "entityId": entity_id}:
                 result.append(event)
                 continue
             trip_id = event.get("tripId")

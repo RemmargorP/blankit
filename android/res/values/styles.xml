@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="band">#1B4B85</color>
+    <color name="snow">#F6F9FE</color>
+    <style name="App" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">@color/band</item>
+        <item name="android:navigationBarColor">@color/snow</item>
+        <item name="android:windowBackground">@color/snow</item>
+    </style>
+</resources>
