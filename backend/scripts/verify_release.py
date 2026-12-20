@@ -1,7 +1,7 @@
 """Seed and verify the deployed Blanket Run Sydney development stack.
 
 Only synthetic smoke-test actors and requests are used for stock movement checks.
-Supply the same private --codes-file used to provision the 25 real demo logins.
+Supply the same private --codes-file used to provision the 22 Delhi demo logins.
 """
 
 import argparse
@@ -70,8 +70,8 @@ def verify_board_and_cors(endpoint, codes, origins):
             ("hub", "hubId"), ("shelter", "shelterId"), ("volunteer", "volunteerId")
         ):
             catalog_ids = {entry[catalog_id_field] for entry in result[catalog_role + "s"]}
-            if not identities[catalog_role].issubset(catalog_ids):
-                raise SystemExit(f"FAIL {role} board is missing demo {catalog_role} records")
+            if catalog_ids != identities[catalog_role]:
+                raise SystemExit(f"FAIL {role} board has unexpected or missing demo {catalog_role} records")
             if any("-smoke-" in entity_id for entity_id in catalog_ids):
                 raise SystemExit("FAIL board exposes synthetic smoke-test actors")
         print(f"PASS {role} bearer login and board", flush=True)

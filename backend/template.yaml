@@ -13,9 +13,10 @@ Conditions:
   HasHostedFrontendOrigin: !Not [!Equals [!Ref HostedFrontendOrigin, '']]
 
 Resources:
-  BlanketRunTable:
+  BlanketRunDelhiTable:
     Type: AWS::DynamoDB::Table
     Properties:
+      TableName: blanket-run-dev-delhi
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - AttributeName: pk
@@ -67,12 +68,12 @@ Resources:
       Timeout: 10
       Environment:
         Variables:
-          BLANKET_RUN_TABLE: !Ref BlanketRunTable
+          BLANKET_RUN_TABLE: !Ref BlanketRunDelhiTable
       Policies:
         - Statement:
             - Effect: Allow
               Action: dynamodb:GetItem
-              Resource: !GetAtt BlanketRunTable.Arn
+              Resource: !GetAtt BlanketRunDelhiTable.Arn
               Condition:
                 ForAllValues:StringLike:
                   dynamodb:LeadingKeys:
@@ -87,7 +88,7 @@ Resources:
       Timeout: 10
       Environment:
         Variables:
-          BLANKET_RUN_TABLE: !Ref BlanketRunTable
+          BLANKET_RUN_TABLE: !Ref BlanketRunDelhiTable
       Policies:
         - Statement:
             - Effect: Allow
@@ -97,12 +98,12 @@ Resources:
                 - dynamodb:UpdateItem
                 - dynamodb:ConditionCheckItem
                 - dynamodb:Scan
-              Resource: !GetAtt BlanketRunTable.Arn
+              Resource: !GetAtt BlanketRunDelhiTable.Arn
             - Effect: Allow
               Action:
                 - dynamodb:Query
                 - dynamodb:DeleteItem
-              Resource: !GetAtt BlanketRunTable.Arn
+              Resource: !GetAtt BlanketRunDelhiTable.Arn
               Condition:
                 ForAllValues:StringEquals:
                   dynamodb:LeadingKeys:
@@ -110,7 +111,7 @@ Resources:
                     - DISPATCH_EXPIRY
             - Effect: Allow
               Action: dynamodb:Query
-              Resource: !GetAtt BlanketRunTable.Arn
+              Resource: !GetAtt BlanketRunDelhiTable.Arn
               Condition:
                 ForAllValues:StringLike:
                   dynamodb:LeadingKeys:
@@ -259,4 +260,4 @@ Outputs:
   ApiUrl:
     Value: !Sub 'https://${BlanketRunApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}'
   TableName:
-    Value: !Ref BlanketRunTable
+    Value: !Ref BlanketRunDelhiTable

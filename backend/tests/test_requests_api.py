@@ -12,7 +12,7 @@ from demo.travel_times import travel_times
 from functools import partial
 from pathlib import Path
 from scripts.seed_demo import seed_demo as seed_catalog
-seed_demo = partial(seed_catalog, fixture_path=Path(__file__).with_name("legacy_fixtures.json"))
+seed_demo = partial(seed_catalog, fixture_path=Path(__file__).with_name("dispatch_test_fixtures.json"))
 from src import detours
 from src.requests_api import handle_api_route as handler, request_table
 
@@ -125,9 +125,9 @@ class RequestsApiTests(unittest.TestCase):
         self.assertEqual(self.get(self.payload["requestId"])["statusCode"], 404)
 
     def test_reservation_updates_all_records_and_retries_are_safe(self):
-        self.assertEqual(seed_demo(request_table()), 25)
+        self.assertEqual(seed_demo(request_table()), 22)
         records = request_table().scan()["Items"]
-        for prefix, count in (("HUB#", 7), ("SHELTER#", 12), ("VOLUNTEER#", 6)):
+        for prefix, count in (("HUB#", 4), ("SHELTER#", 8), ("VOLUNTEER#", 10)):
             self.assertEqual(sum(item["pk"].startswith(prefix) for item in records), count)
 
         identifier = self.payload["requestId"]
@@ -172,7 +172,7 @@ class RequestsApiTests(unittest.TestCase):
         self.assertEqual(self.record("VOLUNTEER#volunteer-a")["availability"], "available")
         saved = self.record(f"REQUEST#{identifier}")["request"]
         self.assertEqual((saved["status"], saved["version"]), ("pending_dispatch", 1))
-        self.assertEqual(request_table().scan(Select="COUNT")["Count"], 26)
+        self.assertEqual(request_table().scan(Select="COUNT")["Count"], 23)
 
     def test_other_requests_cannot_reuse_reserved_stock_or_a_busy_volunteer(self):
         seed_demo(request_table())
@@ -208,7 +208,7 @@ class RequestsApiTests(unittest.TestCase):
         self.assertEqual(json.loads(retry["body"]), json.loads(competing[0]["body"]))
         stock = self.record("HUB#hub-b", "STOCK")
         self.assertEqual((stock["available"], stock["reserved"]), (4, 20))
-        self.assertEqual(request_table().scan(Select="COUNT")["Count"], 27)
+        self.assertEqual(request_table().scan(Select="COUNT")["Count"], 24)
 
     def test_request_must_exist_and_have_a_shortage(self):
         identifier = self.payload["requestId"]
