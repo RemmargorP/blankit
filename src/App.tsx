@@ -9,7 +9,7 @@ import { ShelterView } from './views/ShelterView';
 import { VolunteerView } from './views/VolunteerView';
 
 export function App() {
-  const { loginOpen } = useSession();
+  const { actor, loginOpen } = useSession();
   const admin = useLocation().pathname.startsWith('/admin');
   if (loginOpen) {
     return (
@@ -18,6 +18,8 @@ export function App() {
       </AppShell>
     );
   }
+  // Still finding out who is signed in. Routing now would redirect away from /admin-login.
+  if (!actor) return <AppShell>{null}</AppShell>;
   return (
     <AppShell>
       <Routes>
