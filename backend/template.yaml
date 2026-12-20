@@ -53,6 +53,7 @@ Resources:
         AllowHeaders:
           - authorization
           - content-type
+          - x-act-as
         AllowMethods:
           - GET
           - POST
@@ -85,7 +86,7 @@ Resources:
       CodeUri: src/
       Handler: requests_api.handler
       Runtime: python3.13
-      Timeout: 10
+      Timeout: 30
       Environment:
         Variables:
           BLANKET_RUN_TABLE: !Ref BlanketRunDelhiTable
@@ -117,7 +118,35 @@ Resources:
                   dynamodb:LeadingKeys:
                     - TRIP#*
                     - ACTIVITY
+            - Effect: Allow
+              Action: dynamodb:DeleteItem
+              Resource: !GetAtt BlanketRunDelhiTable.Arn
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys:
+                    - DEMO_CONTROL
+            - Effect: Allow
+              Action: dynamodb:BatchWriteItem
+              Resource: !GetAtt BlanketRunDelhiTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys:
+                    - DETOUR_EXPIRY
+                    - DISPATCH_EXPIRY
+                    - TRIP#*
+                    - REQUEST#*
+                    - CENTRAL#*
+                    - ACTIVITY
+                    - HUB#*
+                    - SHELTER#*
+                    - VOLUNTEER#*
       Events:
+        DemoReset:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /demo/reset
         CentralStock:
           Type: HttpApi
           Properties:

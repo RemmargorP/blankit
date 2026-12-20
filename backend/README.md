@@ -37,6 +37,7 @@ CORS permits the development UI at `http://localhost:5173`. Set the stack parame
 | `POST /requests` | Create a shelter request and calculate its current shortage. Returns `201` for creation, `200` for a retry of the original submission, and `409` if that UUID is reused with different data. |
 | `GET /requests/{requestId}` | Read the stored request, shortage, status, and version. Returns `404` if the UUID is unknown. |
 | `POST /requests/{requestId}/dispatch` | Reserve the full shortage using a hub and volunteer selected by the caller. See [Step 4](#step-4-demo-data-and-manual-reservation). |
+| `POST /demo/reset` | Restore all 22 nodes to the starting Delhi seed, clearing simulation state. Central hub or admin only. |
 | `POST /central/stock` | Record a receipt or transfer stock from Kamla Nagar to a subhub. Central hub only. |
 | `POST /requests/{requestId}/auto-dispatch` | Find an eligible hub and volunteer, hold stock and offer a job for three minutes. Shelter only. |
 | `POST /trips/{tripId}/accept` / `decline` | Assigned volunteer accepts or declines a dispatch job. |
@@ -200,3 +201,18 @@ python3 -m scripts.verify_release --account YOUR_DEV_ACCOUNT_ID --codes-file "$H
 ```
 
 The release check seeds the 22 Delhi demo records, provisions hashed login records, creates isolated synthetic test data and verifies browser authorization, the board, CORS, the normal trip, detour acceptance and scheduled expiry. It takes several minutes. Share the API base URL and relevant demo login codes privately with the frontend developer.
+
+
+## Demo reset and administrator login
+
+One application admin code can act as any of the 22 existing demo identities. Send it as a bearer code and optionally include `X-Act-As: role/entityId` (for example `volunteer/volunteer-a`, `shelter/shelter-a`, or `hub/hub-b`). Without that header the admin acts as Kamla Nagar. `GET /board` returns `actor.admin: true` for admin sessions. All ordinary role permissions continue to apply to the selected identity; ordinary codes ignore the X-Act-As header.
+
+Call `POST /demo/reset` with `{"confirm": true}` using the admin code (any selected actor) or the Kamla Nagar hub code. The response contains `{"reset": true, "recordsCleared": n, "recordsRestored": 22}`. Reset clears the shared demo's requests, trips, offers, scheduled expiry records, stock receipts, and activity. It restores hub balances, shelter settings, volunteer profiles, positions, shifts, daily trip counts and cooldowns from the same Delhi catalog used for seeding. All actor credentials and the admin credential survive. Reset is shared by all clients; the UI should confirm and refresh after success, and retry after HTTP 409 when the backend is busy. The API and scheduler serialize with reset. A timed-out reset can be retried using the same endpoint.
+
+Provision the application admin privately in CloudShell:
+
+```bash
+python3 -m scripts.demo_admin --account 566294575294 --codes-file "$HOME/blankit-admin-code.json"
+```
+
+The code is stored only as a hash in DynamoDB. Share it privately with the frontend teammate and judges. It authorizes the demo application on AWS; infrastructure console access uses individual AWS identities.

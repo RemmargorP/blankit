@@ -22,8 +22,9 @@ AWS uses API Gateway, Lambda, DynamoDB and EventBridge in Sydney (ap-southeast-2
 
 ## Verified backend release
 
-The Sydney CloudFormation stack is blanket-run-dev and the active table is blanket-run-dev-delhi. The release exposes 22 authorized HTTP API routes and 22 live demo actor logins. The 4/8/10 catalog, Lambda source, scheduled expiry rule, and browser CORS have been verified against AWS.
+The Sydney CloudFormation stack is blanket-run-dev and the active table is blanket-run-dev-delhi. The release exposes 23 authorized HTTP API routes, 22 demo actor logins and one application admin login. The 4/8/10 catalog, Lambda source, scheduled expiry rule, and browser CORS have been verified against AWS.
 
-The local backend regression suite has 41 passing cases, covering role-based access, request lifecycle, automatically ranked dispatch, concurrent retries, detours, inventory conservation, and Delhi central stock and geographic markers. Request the current private login handoff from the team for live access.
+The local backend regression suite has 44 passing cases, covering role-based access, request lifecycle, automatically ranked dispatch, concurrent retries, detours, inventory conservation, and Delhi central stock and geographic markers. Request the current private login handoff from the team for live access.
 
 Use main or Blankit-Backend-update2 for this release. Blankit-Backend-update1 is the historical first backend delivery.
+The admin can act as any demo identity with X-Act-As. Kamla Nagar and the admin can reset the shared simulation via POST /demo/reset. See the [backend API guide](backend/README.md#demo-reset-and-administrator-login).

@@ -21,3 +21,7 @@ From backend/ run the following against DynamoDB Local for a separate rehearsal.
     python -m unittest discover -s tests -q
 
 The Sydney deployment uses the Delhi network and its 22 actor logins. Use the Delhi [sample board](demo/board.example.json) to build the frontend adapter, and request the private current login file from the team. The deployment table is `blanket-run-dev-delhi`.
+
+## Reset and admin UI
+
+Use the private admin code with Authorization: Bearer and X-Act-As: role/entityId to switch views; default actor is Kamla Nagar. Require confirmation and call POST /demo/reset with {"confirm": true} to restore the shared starting scenario. Reload GET /board after success. See [the API guide](README.md#demo-reset-and-administrator-login).

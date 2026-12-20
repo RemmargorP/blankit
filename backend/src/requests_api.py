@@ -11,10 +11,11 @@ from functools import lru_cache
 from uuid import UUID, uuid4
 
 if __package__:
-    from . import activity, board, browser_auth, detours, dispatch, trips
+    from . import activity, board, browser_auth, demo_reset, detours, dispatch, trips
 else:
     import board
     import browser_auth
+    import demo_reset
     import detours
     import trips
     import activity
@@ -647,20 +648,23 @@ def central_stock(table, central_id, payload):
     return response(201, receipt)
 
 
-def handler(event, context):
+def handle_authenticated(event, context, table):
     route = event.get("routeKey")
-    if route is None and event.get("action") == "expireDetourOffers":
-        return handle_api_route(event, context)
-
     try:
         browser_auth.principal(event)
         payload = read_body(event) if route in {
             "POST /requests", "POST /requests/{requestId}/dispatch", "POST /trips/{tripId}/offers",
         } else None
-        table = request_table()
         role, entity_id = browser_auth.authorize_route(table, event, route, payload)
         if route == "GET /board":
-            return response(200, board.get_board(table, role, entity_id))
+            snapshot = board.get_board(table, role, entity_id)
+            if browser_auth.is_admin(event):
+                snapshot["actor"]["admin"] = True
+            return response(200, snapshot)
+        if route == "POST /demo/reset":
+            if read_body(event).get("confirm") is not True:
+                raise ValueError("Send confirm: true to reset the demo for everyone")
+            return response(200, demo_reset.reset(table))
         if route == "GET /activity":
             return response(200, {"activity": activity.list_events(table, role, entity_id)})
         if route == "GET /surplus":
@@ -687,4 +691,23 @@ def handler(event, context):
     except ValueError as error:
         return response(400, {"message": str(error)})
     except trips.TripConflict as error:
+        return response(409, {"message": str(error)})
+
+
+def handler(event, context):
+    route = event.get("routeKey")
+    scheduled = route is None and event.get("action") == "expireDetourOffers"
+    try:
+        if not scheduled:
+            browser_auth.principal(event)
+        table = request_table()
+        with demo_reset.exclusive(table, resetting=route == "POST /demo/reset"):
+            if scheduled:
+                return handle_api_route(event, context)
+            return handle_authenticated(event, context, table)
+    except browser_auth.AccessDenied as error:
+        return response(error.status_code, {"message": error.message})
+    except trips.TripConflict as error:
+        if scheduled:
+            return {"skipped": True}
         return response(409, {"message": str(error)})

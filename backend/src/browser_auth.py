@@ -51,12 +51,29 @@ def handler(event, _context):
     digest = hashlib.sha256(code.encode("ascii")).hexdigest()
     table = boto3.resource("dynamodb").Table(os.environ["BLANKET_RUN_TABLE"])
     credential = trips.get_item(table, {"pk": f"LOGIN#{digest}", "sk": "METADATA"})
-    if not credential or not valid_identity(credential.get("role"), credential.get("entityId")):
+    if not credential:
         return {"isAuthorized": False}
-    return {
-        "isAuthorized": True,
-        "context": {"role": credential["role"], "entityId": credential["entityId"]},
-    }
+    admin = credential.get("role") == "admin" and credential.get("entityId") == "admin"
+    role, entity_id = credential.get("role"), credential.get("entityId")
+    if admin:
+        headers = event.get("headers", {})
+        values = [value for key, value in headers.items() if key.lower() == "x-act-as"]
+        if not values:
+            role, entity_id = "hub", "hub-a"
+        elif len(values) == 1 and isinstance(values[0], str) and values[0].count("/") == 1:
+            role, entity_id = values[0].split("/")
+        else:
+            return {"isAuthorized": False}
+    if not valid_identity(role, entity_id):
+        return {"isAuthorized": False}
+    context = {"role": role, "entityId": entity_id}
+    if admin:
+        context["admin"] = True
+    return {"isAuthorized": True, "context": context}
+
+
+def is_admin(event):
+    return event.get("requestContext", {}).get("authorizer", {}).get("lambda", {}).get("admin") is True
 
 
 def principal(event):
@@ -145,6 +162,13 @@ def authorize_route(table, event, route, payload=None):
     payload = payload or {}
     arguments = event.get("pathParameters") or {}
 
+    if is_admin(event) and not actor_record_exists(table, role, entity_id):
+        raise AccessDenied()
+    if route == "POST /demo/reset":
+        hub = trips.get_item(table, trips.hub_key(entity_id)) if role == "hub" else None
+        if is_admin(event) or (hub and hub.get("hubType") == "central"):
+            return role, entity_id
+        raise AccessDenied()
     if route == "POST /central/stock":
         hub = trips.get_item(table, trips.hub_key(entity_id)) if role == "hub" else None
         if hub and hub.get("hubType") == "central":
