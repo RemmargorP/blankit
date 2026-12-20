@@ -1,0 +1,262 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Blanket Run backend
+
+Parameters:
+  HostedFrontendOrigin:
+    Type: String
+    Default: ''
+    AllowedPattern: '^(|https://[A-Za-z0-9.-]+(:[0-9]+)?)$'
+    Description: Optional HTTPS origin for the hosted frontend, with no path or trailing slash
+
+Conditions:
+  HasHostedFrontendOrigin: !Not [!Equals [!Ref HostedFrontendOrigin, '']]
+
+Resources:
+  BlanketRunTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+
+  BlanketRunApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: '$default'
+      FailOnWarnings: true
+      Auth:
+        DefaultAuthorizer: DemoAuthorizer
+        Authorizers:
+          DemoAuthorizer:
+            FunctionArn: !GetAtt DemoAuthorizerFunction.Arn
+            AuthorizerPayloadFormatVersion: '2.0'
+            EnableSimpleResponses: true
+            EnableFunctionDefaultPermissions: true
+            Identity:
+              Headers:
+                - Authorization
+              ReauthorizeEvery: 0
+      CorsConfiguration:
+        AllowOrigins:
+          - http://localhost:5173
+          - !If [HasHostedFrontendOrigin, !Ref HostedFrontendOrigin, !Ref 'AWS::NoValue']
+        AllowHeaders:
+          - authorization
+          - content-type
+        AllowMethods:
+          - GET
+          - POST
+          - PATCH
+          - OPTIONS
+
+  DemoAuthorizerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: browser_auth.handler
+      Runtime: python3.13
+      Timeout: 10
+      Environment:
+        Variables:
+          BLANKET_RUN_TABLE: !Ref BlanketRunTable
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !GetAtt BlanketRunTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys:
+                    - LOGIN#*
+
+  RequestsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: requests_api.handler
+      Runtime: python3.13
+      Timeout: 10
+      Environment:
+        Variables:
+          BLANKET_RUN_TABLE: !Ref BlanketRunTable
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:ConditionCheckItem
+                - dynamodb:Scan
+              Resource: !GetAtt BlanketRunTable.Arn
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:DeleteItem
+              Resource: !GetAtt BlanketRunTable.Arn
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys:
+                    - DETOUR_EXPIRY
+                    - DISPATCH_EXPIRY
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !GetAtt BlanketRunTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys:
+                    - TRIP#*
+                    - ACTIVITY
+      Events:
+        CentralStock:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /central/stock
+        AutoDispatch:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /requests/{requestId}/auto-dispatch
+        ConfirmRequest:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /requests/{requestId}/confirm
+        AcceptJob:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /trips/{tripId}/accept
+        DeclineJob:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /trips/{tripId}/decline
+        GetSurplus:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: GET
+            Path: /surplus
+        ClaimSurplus:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /surplus/{tripId}/claim
+        VolunteerShift:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: PATCH
+            Path: /volunteers/me/shift
+        GetActivity:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: GET
+            Path: /activity
+        GetBoard:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: GET
+            Path: /board
+        CreateRequest:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /requests
+        GetRequest:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: GET
+            Path: /requests/{requestId}
+        ReserveRequest:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /requests/{requestId}/dispatch
+        GetTrip:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: GET
+            Path: /trips/{tripId}
+        Pickup:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /trips/{tripId}/pickup
+        Dropoff:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /trips/{tripId}/dropoffs
+        HubCheckIn:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /trips/{tripId}/hub-check-in
+        ReviseRequest:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: PATCH
+            Path: /requests/{requestId}
+        CreateOffer:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /trips/{tripId}/offers
+        GetOffer:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: GET
+            Path: /trips/{tripId}/offers/{offerId}
+        AcceptOffer:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /trips/{tripId}/offers/{offerId}/accept
+        DeclineOffer:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Method: POST
+            Path: /trips/{tripId}/offers/{offerId}/decline
+        ExpireOffers:
+          Type: Schedule
+          Properties:
+            Schedule: rate(1 minute)
+            Input: '{"action":"expireDetourOffers"}'
+
+Outputs:
+  ApiUrl:
+    Value: !Sub 'https://${BlanketRunApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}'
+  TableName:
+    Value: !Ref BlanketRunTable

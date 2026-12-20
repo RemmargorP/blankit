@@ -1,0 +1,327 @@
+{
+  "city": "Delhi",
+  "scenarioSeed": 20261220,
+  "travelMinutesPerGridUnit": 1,
+  "hubs": [
+    {
+      "hubId": "hub-a",
+      "name": "Kamla Nagar",
+      "hubType": "central",
+      "network": "delhi-v1",
+      "available": 180,
+      "location": {
+        "x": 10,
+        "y": 10
+      },
+      "latitudeE6": 28681000,
+      "longitudeE6": 77204000
+    },
+    {
+      "hubId": "hub-b",
+      "name": "Northwest desk",
+      "hubType": "subhub",
+      "network": "delhi-v1",
+      "available": 40,
+      "location": {
+        "x": 5,
+        "y": 13
+      },
+      "latitudeE6": 28687745,
+      "longitudeE6": 77191186
+    },
+    {
+      "hubId": "hub-c",
+      "name": "Northeast desk",
+      "hubType": "subhub",
+      "network": "delhi-v1",
+      "available": 40,
+      "location": {
+        "x": 14,
+        "y": 14
+      },
+      "latitudeE6": 28689993,
+      "longitudeE6": 77214251
+    },
+    {
+      "hubId": "hub-d",
+      "name": "South desk",
+      "hubType": "subhub",
+      "network": "delhi-v1",
+      "available": 40,
+      "location": {
+        "x": 12,
+        "y": 5
+      },
+      "latitudeE6": 28669758,
+      "longitudeE6": 77209125
+    }
+  ],
+  "shelters": [
+    {
+      "shelterId": "shelter-a",
+      "name": "Shelter A",
+      "serviceHubId": "hub-a",
+      "opensAt": "00:00",
+      "closesAt": "23:59",
+      "location": {
+        "x": 9,
+        "y": 9
+      },
+      "latitudeE6": 28678752,
+      "longitudeE6": 77201437
+    },
+    {
+      "shelterId": "shelter-b",
+      "name": "Shelter B",
+      "serviceHubId": "hub-a",
+      "opensAt": "00:00",
+      "closesAt": "23:59",
+      "location": {
+        "x": 10,
+        "y": 12
+      },
+      "latitudeE6": 28685497,
+      "longitudeE6": 77204000
+    },
+    {
+      "shelterId": "shelter-c",
+      "name": "Shelter C",
+      "serviceHubId": "hub-b",
+      "opensAt": "00:00",
+      "closesAt": "23:59",
+      "location": {
+        "x": 3,
+        "y": 12
+      },
+      "latitudeE6": 28685497,
+      "longitudeE6": 77186061
+    },
+    {
+      "shelterId": "shelter-d",
+      "name": "Shelter D",
+      "serviceHubId": "hub-b",
+      "opensAt": "00:00",
+      "closesAt": "23:59",
+      "location": {
+        "x": 5,
+        "y": 16
+      },
+      "latitudeE6": 28694490,
+      "longitudeE6": 77191186
+    },
+    {
+      "shelterId": "shelter-e",
+      "name": "Shelter E",
+      "serviceHubId": "hub-b",
+      "opensAt": "00:00",
+      "closesAt": "23:59",
+      "location": {
+        "x": 7,
+        "y": 14
+      },
+      "latitudeE6": 28689993,
+      "longitudeE6": 77196312
+    },
+    {
+      "shelterId": "shelter-f",
+      "name": "Shelter F",
+      "serviceHubId": "hub-c",
+      "opensAt": "00:00",
+      "closesAt": "23:59",
+      "location": {
+        "x": 16,
+        "y": 14
+      },
+      "latitudeE6": 28689993,
+      "longitudeE6": 77219376
+    },
+    {
+      "shelterId": "shelter-g",
+      "name": "Shelter G",
+      "serviceHubId": "hub-d",
+      "opensAt": "00:00",
+      "closesAt": "23:59",
+      "location": {
+        "x": 11,
+        "y": 3
+      },
+      "latitudeE6": 28665262,
+      "longitudeE6": 77206563
+    },
+    {
+      "shelterId": "shelter-h",
+      "name": "Shelter H",
+      "serviceHubId": "hub-d",
+      "opensAt": "00:00",
+      "closesAt": "23:59",
+      "location": {
+        "x": 15,
+        "y": 5
+      },
+      "latitudeE6": 28669758,
+      "longitudeE6": 77216814
+    }
+  ],
+  "volunteers": [
+    {
+      "volunteerId": "volunteer-a",
+      "name": "Asha",
+      "profile": "Asha",
+      "capacity": 30,
+      "availability": "available",
+      "tripsToday": 0,
+      "consecutiveTrips": 0,
+      "cooldownMinutesLeft": 0,
+      "location": {
+        "x": 12,
+        "y": 10
+      },
+      "latitudeE6": 28681000,
+      "longitudeE6": 77209125
+    },
+    {
+      "volunteerId": "volunteer-b",
+      "name": "Kabir",
+      "profile": "Kabir",
+      "capacity": 30,
+      "availability": "available",
+      "tripsToday": 1,
+      "consecutiveTrips": 1,
+      "cooldownMinutesLeft": 0,
+      "location": {
+        "x": 3,
+        "y": 14
+      },
+      "latitudeE6": 28689993,
+      "longitudeE6": 77186061
+    },
+    {
+      "volunteerId": "volunteer-c",
+      "name": "Meera",
+      "profile": "Meera",
+      "capacity": 60,
+      "availability": "available",
+      "tripsToday": 0,
+      "consecutiveTrips": 0,
+      "cooldownMinutesLeft": 0,
+      "location": {
+        "x": 15,
+        "y": 15
+      },
+      "latitudeE6": 28692242,
+      "longitudeE6": 77216814
+    },
+    {
+      "volunteerId": "volunteer-d",
+      "name": "Ravi",
+      "profile": "Ravi",
+      "capacity": 35,
+      "availability": "available",
+      "tripsToday": 2,
+      "consecutiveTrips": 0,
+      "cooldownMinutesLeft": 12,
+      "location": {
+        "x": 10,
+        "y": 6
+      },
+      "latitudeE6": 28672007,
+      "longitudeE6": 77204000
+    },
+    {
+      "volunteerId": "volunteer-e",
+      "name": "Dev",
+      "profile": "Dev",
+      "capacity": 8,
+      "availability": "available",
+      "tripsToday": 0,
+      "consecutiveTrips": 0,
+      "cooldownMinutesLeft": 0,
+      "location": {
+        "x": 10,
+        "y": 8
+      },
+      "latitudeE6": 28676503,
+      "longitudeE6": 77204000
+    },
+    {
+      "volunteerId": "volunteer-f",
+      "name": "Zoya",
+      "profile": "Zoya",
+      "capacity": 150,
+      "availability": "available",
+      "tripsToday": 0,
+      "consecutiveTrips": 0,
+      "cooldownMinutesLeft": 0,
+      "location": {
+        "x": 6,
+        "y": 11
+      },
+      "latitudeE6": 28683248,
+      "longitudeE6": 77193749
+    },
+    {
+      "volunteerId": "volunteer-g",
+      "name": "Ira",
+      "profile": "Dev",
+      "capacity": 8,
+      "availability": "available",
+      "tripsToday": 0,
+      "consecutiveTrips": 0,
+      "cooldownMinutesLeft": 0,
+      "location": {
+        "x": 13,
+        "y": 16
+      },
+      "latitudeE6": 28694490,
+      "longitudeE6": 77211688
+    },
+    {
+      "volunteerId": "volunteer-h",
+      "name": "Aman",
+      "profile": "Kabir",
+      "capacity": 30,
+      "availability": "available",
+      "tripsToday": 1,
+      "consecutiveTrips": 1,
+      "cooldownMinutesLeft": 0,
+      "location": {
+        "x": 14,
+        "y": 4
+      },
+      "latitudeE6": 28667510,
+      "longitudeE6": 77214251
+    },
+    {
+      "volunteerId": "volunteer-i",
+      "name": "Neha",
+      "profile": "Meera",
+      "capacity": 60,
+      "availability": "available",
+      "tripsToday": 0,
+      "consecutiveTrips": 0,
+      "cooldownMinutesLeft": 0,
+      "location": {
+        "x": 12,
+        "y": 12
+      },
+      "latitudeE6": 28685497,
+      "longitudeE6": 77209125
+    },
+    {
+      "volunteerId": "volunteer-j",
+      "name": "Arjun",
+      "profile": "Asha",
+      "capacity": 30,
+      "availability": "available",
+      "tripsToday": 0,
+      "consecutiveTrips": 0,
+      "cooldownMinutesLeft": 0,
+      "location": {
+        "x": 7,
+        "y": 15
+      },
+      "latitudeE6": 28692242,
+      "longitudeE6": 77196312
+    }
+  ]
+}

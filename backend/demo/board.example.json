@@ -1,0 +1,376 @@
+{
+  "hubOverview": {
+    "hub-a": {
+      "available": 180,
+      "reserved": 0,
+      "shortage": 0
+    },
+    "hub-b": {
+      "available": 40,
+      "reserved": 0,
+      "shortage": 0
+    },
+    "hub-c": {
+      "available": 40,
+      "reserved": 0,
+      "shortage": 0
+    },
+    "hub-d": {
+      "available": 40,
+      "reserved": 0,
+      "shortage": 0
+    }
+  },
+  "serverTime": 1797706535743,
+  "actor": {
+    "role": "hub",
+    "entityId": "hub-a"
+  },
+  "hubs": [
+    {
+      "hubId": "hub-a",
+      "name": "Kamla Nagar",
+      "hubType": "central",
+      "latitudeE6": 28681000,
+      "longitudeE6": 77204000,
+      "location": {
+        "x": 10,
+        "y": 10
+      },
+      "available": 180,
+      "reserved": 0,
+      "travelMinutesPerGridUnit": 1
+    },
+    {
+      "hubId": "hub-b",
+      "name": "Northwest desk",
+      "hubType": "subhub",
+      "latitudeE6": 28687745,
+      "longitudeE6": 77191186,
+      "location": {
+        "x": 5,
+        "y": 13
+      },
+      "available": 40,
+      "reserved": 0,
+      "travelMinutesPerGridUnit": 1
+    },
+    {
+      "hubId": "hub-c",
+      "name": "Northeast desk",
+      "hubType": "subhub",
+      "latitudeE6": 28689993,
+      "longitudeE6": 77214251,
+      "location": {
+        "x": 14,
+        "y": 14
+      },
+      "available": 40,
+      "reserved": 0,
+      "travelMinutesPerGridUnit": 1
+    },
+    {
+      "hubId": "hub-d",
+      "name": "South desk",
+      "hubType": "subhub",
+      "latitudeE6": 28669758,
+      "longitudeE6": 77209125,
+      "location": {
+        "x": 12,
+        "y": 5
+      },
+      "available": 40,
+      "reserved": 0,
+      "travelMinutesPerGridUnit": 1
+    }
+  ],
+  "shelters": [
+    {
+      "shelterId": "shelter-a",
+      "name": "Shelter A",
+      "serviceHubId": "hub-a",
+      "latitudeE6": 28678752,
+      "longitudeE6": 77201437,
+      "location": {
+        "x": 9,
+        "y": 9
+      },
+      "opensAt": "00:00",
+      "closesAt": "23:59",
+      "timeZone": "Asia/Kolkata"
+    },
+    {
+      "shelterId": "shelter-b",
+      "name": "Shelter B",
+      "serviceHubId": "hub-a",
+      "latitudeE6": 28685497,
+      "longitudeE6": 77204000,
+      "location": {
+        "x": 10,
+        "y": 12
+      },
+      "opensAt": "00:00",
+      "closesAt": "23:59",
+      "timeZone": "Asia/Kolkata"
+    },
+    {
+      "shelterId": "shelter-c",
+      "name": "Shelter C",
+      "serviceHubId": "hub-b",
+      "latitudeE6": 28685497,
+      "longitudeE6": 77186061,
+      "location": {
+        "x": 3,
+        "y": 12
+      },
+      "opensAt": "00:00",
+      "closesAt": "23:59",
+      "timeZone": "Asia/Kolkata"
+    },
+    {
+      "shelterId": "shelter-d",
+      "name": "Shelter D",
+      "serviceHubId": "hub-b",
+      "latitudeE6": 28694490,
+      "longitudeE6": 77191186,
+      "location": {
+        "x": 5,
+        "y": 16
+      },
+      "opensAt": "00:00",
+      "closesAt": "23:59",
+      "timeZone": "Asia/Kolkata"
+    },
+    {
+      "shelterId": "shelter-e",
+      "name": "Shelter E",
+      "serviceHubId": "hub-b",
+      "latitudeE6": 28689993,
+      "longitudeE6": 77196312,
+      "location": {
+        "x": 7,
+        "y": 14
+      },
+      "opensAt": "00:00",
+      "closesAt": "23:59",
+      "timeZone": "Asia/Kolkata"
+    },
+    {
+      "shelterId": "shelter-f",
+      "name": "Shelter F",
+      "serviceHubId": "hub-c",
+      "latitudeE6": 28689993,
+      "longitudeE6": 77219376,
+      "location": {
+        "x": 16,
+        "y": 14
+      },
+      "opensAt": "00:00",
+      "closesAt": "23:59",
+      "timeZone": "Asia/Kolkata"
+    },
+    {
+      "shelterId": "shelter-g",
+      "name": "Shelter G",
+      "serviceHubId": "hub-d",
+      "latitudeE6": 28665262,
+      "longitudeE6": 77206563,
+      "location": {
+        "x": 11,
+        "y": 3
+      },
+      "opensAt": "00:00",
+      "closesAt": "23:59",
+      "timeZone": "Asia/Kolkata"
+    },
+    {
+      "shelterId": "shelter-h",
+      "name": "Shelter H",
+      "serviceHubId": "hub-d",
+      "latitudeE6": 28669758,
+      "longitudeE6": 77216814,
+      "location": {
+        "x": 15,
+        "y": 5
+      },
+      "opensAt": "00:00",
+      "closesAt": "23:59",
+      "timeZone": "Asia/Kolkata"
+    }
+  ],
+  "volunteers": [
+    {
+      "volunteerId": "volunteer-a",
+      "name": "Asha",
+      "profile": "Asha",
+      "latitudeE6": 28681000,
+      "longitudeE6": 77209125,
+      "location": {
+        "x": 12,
+        "y": 10
+      },
+      "capacity": 30,
+      "availability": "available",
+      "consecutiveTrips": 0,
+      "cooldownUntil": 0,
+      "tripsToday": 0,
+      "onShift": true
+    },
+    {
+      "volunteerId": "volunteer-b",
+      "name": "Kabir",
+      "profile": "Kabir",
+      "latitudeE6": 28689993,
+      "longitudeE6": 77186061,
+      "location": {
+        "x": 3,
+        "y": 14
+      },
+      "capacity": 30,
+      "availability": "available",
+      "consecutiveTrips": 1,
+      "cooldownUntil": 0,
+      "tripsToday": 1,
+      "onShift": true
+    },
+    {
+      "volunteerId": "volunteer-c",
+      "name": "Meera",
+      "profile": "Meera",
+      "latitudeE6": 28692242,
+      "longitudeE6": 77216814,
+      "location": {
+        "x": 15,
+        "y": 15
+      },
+      "capacity": 60,
+      "availability": "available",
+      "consecutiveTrips": 0,
+      "cooldownUntil": 0,
+      "tripsToday": 0,
+      "onShift": true
+    },
+    {
+      "volunteerId": "volunteer-d",
+      "name": "Ravi",
+      "profile": "Ravi",
+      "latitudeE6": 28672007,
+      "longitudeE6": 77204000,
+      "location": {
+        "x": 10,
+        "y": 6
+      },
+      "capacity": 35,
+      "availability": "available",
+      "consecutiveTrips": 0,
+      "cooldownUntil": 1797707255,
+      "tripsToday": 2,
+      "onShift": true
+    },
+    {
+      "volunteerId": "volunteer-e",
+      "name": "Dev",
+      "profile": "Dev",
+      "latitudeE6": 28676503,
+      "longitudeE6": 77204000,
+      "location": {
+        "x": 10,
+        "y": 8
+      },
+      "capacity": 8,
+      "availability": "available",
+      "consecutiveTrips": 0,
+      "cooldownUntil": 0,
+      "tripsToday": 0,
+      "onShift": true
+    },
+    {
+      "volunteerId": "volunteer-f",
+      "name": "Zoya",
+      "profile": "Zoya",
+      "latitudeE6": 28683248,
+      "longitudeE6": 77193749,
+      "location": {
+        "x": 6,
+        "y": 11
+      },
+      "capacity": 150,
+      "availability": "available",
+      "consecutiveTrips": 0,
+      "cooldownUntil": 0,
+      "tripsToday": 0,
+      "onShift": true
+    },
+    {
+      "volunteerId": "volunteer-g",
+      "name": "Ira",
+      "profile": "Dev",
+      "latitudeE6": 28694490,
+      "longitudeE6": 77211688,
+      "location": {
+        "x": 13,
+        "y": 16
+      },
+      "capacity": 8,
+      "availability": "available",
+      "consecutiveTrips": 0,
+      "cooldownUntil": 0,
+      "tripsToday": 0,
+      "onShift": true
+    },
+    {
+      "volunteerId": "volunteer-h",
+      "name": "Aman",
+      "profile": "Kabir",
+      "latitudeE6": 28667510,
+      "longitudeE6": 77214251,
+      "location": {
+        "x": 14,
+        "y": 4
+      },
+      "capacity": 30,
+      "availability": "available",
+      "consecutiveTrips": 1,
+      "cooldownUntil": 0,
+      "tripsToday": 1,
+      "onShift": true
+    },
+    {
+      "volunteerId": "volunteer-i",
+      "name": "Neha",
+      "profile": "Meera",
+      "latitudeE6": 28685497,
+      "longitudeE6": 77209125,
+      "location": {
+        "x": 12,
+        "y": 12
+      },
+      "capacity": 60,
+      "availability": "available",
+      "consecutiveTrips": 0,
+      "cooldownUntil": 0,
+      "tripsToday": 0,
+      "onShift": true
+    },
+    {
+      "volunteerId": "volunteer-j",
+      "name": "Arjun",
+      "profile": "Asha",
+      "latitudeE6": 28692242,
+      "longitudeE6": 77196312,
+      "location": {
+        "x": 7,
+        "y": 15
+      },
+      "capacity": 30,
+      "availability": "available",
+      "consecutiveTrips": 0,
+      "cooldownUntil": 0,
+      "tripsToday": 0,
+      "onShift": true
+    }
+  ],
+  "requests": [],
+  "trips": [],
+  "offers": []
+}
