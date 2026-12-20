@@ -63,20 +63,6 @@ export function AppShell({ children }: { children: ReactNode }) {
           </a>
 
           {actor && <div role="tablist" aria-label="View as" className="flex max-sm:order-1 rounded-[14px] bg-white/16 p-1 ring-1 ring-white/25">
-            {main?.admin && (
-              <button
-                role="tab"
-                aria-selected={inAdmin}
-                onClick={() => {
-                  closeLogin();
-                  setActor(main.id);
-                  nav('/admin');
-                }}
-                className={clsx('h-9 rounded-[10px] px-3 text-[14px] font-semibold transition-colors sm:px-4', inAdmin ? 'bg-white text-frost-800 shadow-sm' : 'text-white/90 hover:bg-white/12')}
-              >
-                Admin
-              </button>
-            )}
             {(Object.keys(ROLE_HOME) as Role[]).map((r) => (
               <button
                 key={r}
@@ -152,7 +138,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 }
 
 function DemoMenu() {
-  const { actor, actors, board, run, refresh, notify, openLogin, signOut, setActor } = useSession();
+  const { actor, actors, board, run, refresh, notify, openLogin, closeLogin, signOut, setActor } = useSession();
   const nav = useNavigate();
   const [asking, setAsking] = useState(false);
   const pending = board?.offers.filter((o) => o.status === 'PENDING') ?? [];
@@ -173,6 +159,7 @@ function DemoMenu() {
                 <button
                   className="inline-flex items-center gap-2 rounded-lg bg-frost-50 px-3 py-2 text-left text-[14px] font-semibold ring-1 ring-frost-200 hover:bg-frost-100"
                   onClick={() => {
+                    closeLogin();
                     if (actor?.id !== main.id) setActor(main.id);
                     nav('/admin');
                   }}

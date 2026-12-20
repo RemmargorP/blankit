@@ -17,7 +17,8 @@ export function LoginView() {
     setBusy(true);
     setError(null);
     try {
-      if ((await signIn(input)).some((a) => a.admin)) nav('/admin');
+      // The admin starts at the main hub; the admin page opens from the Demo button only.
+      if ((await signIn(input)).some((a) => a.admin)) nav('/hub');
       setCode('');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'That didn’t work. Try again.');

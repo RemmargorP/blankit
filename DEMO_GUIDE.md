@@ -2,7 +2,7 @@
 
 Open https://blankit.amplify.app and sign in with the admin code, then press **Demo → Reset demo**. This clears the demo for everyone using it.
 
-**Admin → Overview → What's next** always says who has to act now and opens that person's page. You can also use the Shelter, Volunteer and Hub tabs.
+Press **Demo → Open the admin page**. **Overview → What's next** there always says who has to act now and opens that person's page. You can also use the Shelter, Volunteer and Hub tabs.
 
 ## The main story: a shelter needs fewer
 
